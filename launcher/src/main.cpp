@@ -6,6 +6,7 @@
 #include "umo_helper.hpp"
 
 #include <windows.h>
+#include <shobjidl.h>
 #include <shellapi.h>
 #include <shlobj.h>
 
@@ -276,10 +277,11 @@ struct UpdaterProcessResult {
     DWORD exitCode = 1;
     std::string errorMessage;
 };
-UpdaterProcessResult RunNativeUpdater(const fs::path &root, bool quick, bool status,
+UpdaterProcessResult RunNativeUpdater(const fs::path &root, bool quick, bool status, bool noSelfUpdate,
                                       const std::function<void(const std::string &)> &log) {
     try {
         fetcher::Backend backend(root, log);
+        if (noSelfUpdate) backend.disableSelfUpdate();
         const auto result = backend.check(!quick, !status);
         log(result.dump() + "\n");
         return {0, {}};
@@ -300,6 +302,7 @@ struct Options {
     bool statusOnly = false;
     bool staged = false;
     bool debug = false;
+    bool noSelfUpdate = false;
     bool allowLocalFixtures = false;
     std::string nexusFixture;
     std::string umoNxm;
@@ -342,6 +345,8 @@ Options ParseOptions() {
             options.nexusFixture = WideToUtf8(arguments[++index]);
         } else if (argument == L"--umo-nxm" && index + 1 < argumentCount) {
             options.umoNxm = WideToUtf8(arguments[++index]);
+        } else if (argument == L"--no-self-update") {
+            options.noSelfUpdate = true;
         } else if (argument == L"--debug") {
             options.debug = true;
         } else if (argument == L"--restart-ready-event" && index + 1 < argumentCount) {
@@ -463,6 +468,7 @@ bool StartStagedLauncher(const Options &options, const fs::path &executablePath)
 
     std::wstring commandLine = QuoteArgument(stagedExecutable.wstring()) + L" --staged --install-root " +
                                QuoteArgument(options.installRoot.wstring());
+    if (options.noSelfUpdate) commandLine += L" --no-self-update";
     if (options.debug) {
         commandLine += L" --debug";
     }
@@ -483,7 +489,7 @@ bool StartStagedLauncher(const Options &options, const fs::path &executablePath)
     return true;
 }
 
-void RestartLauncher(const fs::path &root, bool debug) {
+void RestartLauncher(const fs::path &root, bool debug, bool noSelfUpdate) {
     const auto suffix = std::to_wstring(GetCurrentProcessId()) + L"-" +
         std::to_wstring(std::chrono::high_resolution_clock::now().time_since_epoch().count());
     const auto eventName = L"Local\\FetcherLauncherRestart-" + suffix;
@@ -499,6 +505,7 @@ void RestartLauncher(const fs::path &root, bool debug) {
     auto command = QuoteArgument(executable.wstring()) + L" --staged --install-root " +
                    QuoteArgument(root.wstring()) + L" --restart-ready-event " + QuoteArgument(eventName);
     if (debug) command += L" --debug";
+    if (noSelfUpdate) command += L" --no-self-update";
     std::vector<wchar_t> buffer(command.begin(), command.end());
     buffer.push_back(0);
     STARTUPINFOW startup{};
@@ -548,10 +555,16 @@ std::string FallbackHtml() {
 class LauncherApp {
   public:
     LauncherApp(webview::webview &window, fs::path root, const fs::path &executable,
-                const fs::path &uiFile, bool debug)
-        : mWindow(window), mRoot(std::move(root)), mDebug(debug), mBackend(mRoot, [this](const std::string &text) {
+                const fs::path &uiFile, bool debug, bool noSelfUpdate)
+        : mWindow(window), mRoot(std::move(root)), mDebug(debug), mNoSelfUpdate(noSelfUpdate), mBackend(mRoot, [this](const std::string &text) {
               PostEvent(fetcher::Json{{"type", "log"}, {"text", text}}.dump());
+          }, {}, [this](bool active) {
+              mUmoActive = active;
+              PostEvent(fetcher::Json{{"type", "umo-activity"}, {"active", active}}.dump());
+          }, [this](std::string_view phase, int percent) {
+              PostEvent(fetcher::Json{{"type", "update-progress"}, {"phase", phase}, {"percent", percent}}.dump());
           }) {
+        if (noSelfUpdate) mBackend.disableSelfUpdate();
         if (!uiFile.empty()) mLoadedRuntime = fetcher::launcherRuntime(executable, uiFile.parent_path());
         mSnapshot = mBackend.state().dump();
     }
@@ -574,6 +587,8 @@ class LauncherApp {
             return fetcher::Json{{"started", false}, {"error", e.what()}}.dump();
         }
         if (request.value("op", "") == "cancelUmo") {
+            if (!mUmoActive.load())
+                return R"({"accepted":false})";
             fetcher::cancelUmo();
             return "{\"accepted\":true}";
         }
@@ -602,11 +617,12 @@ class LauncherApp {
             }
             state["restartRequired"] = changed;
             const auto op = request.value("op", "");
-            if (ok && changed && (op == "update" || op == "repair" || op == "rollbackUpdate" ||
+            if (ok && changed && (op == "update" || op == "updateEngine" || op == "installServer" ||
+                                  op == "repair" || op == "rollbackUpdate" ||
                                   op == "restartLauncher")) {
                 PostEvent(R"({"type":"restarting"})");
                 try {
-                    RestartLauncher(mRoot, mDebug);
+                    RestartLauncher(mRoot, mDebug, mNoSelfUpdate);
                     mWindow.dispatch([this] {
                         if (!mClosing) { mClosing = true; mWindow.terminate(); }
                     });
@@ -648,9 +664,10 @@ class LauncherApp {
     webview::webview &mWindow;
     fs::path mRoot;
     bool mDebug = false;
+    bool mNoSelfUpdate = false;
     fetcher::Json mLoadedRuntime;
     fetcher::Backend mBackend;
-    std::atomic<bool> mBusy{false}, mClosing{false};
+    std::atomic<bool> mBusy{false}, mClosing{false}, mUmoActive{false};
     std::thread mWorker;
     std::mutex mSnapshotMutex;
     std::string mSnapshot;
@@ -694,6 +711,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     if (!options.requestFile.empty()) {
         try {
             fetcher::Backend backend(options.installRoot);
+            if (options.noSelfUpdate) backend.disableSelfUpdate();
             auto result = backend.command(fetcher::readJson(options.requestFile));
             if (!options.logFile.empty())
                 fetcher::writeAtomic(options.logFile, result.dump(2));
@@ -711,7 +729,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         }
 
         const UpdaterProcessResult result = RunNativeUpdater(
-            options.installRoot, options.quickCheck, options.statusOnly, [&log](const std::string &output) {
+            options.installRoot, options.quickCheck, options.statusOnly, options.noSelfUpdate, [&log](const std::string &output) {
                 if (log) {
                     log.write(output.data(), static_cast<std::streamsize>(output.size()));
                     log.flush();
@@ -747,7 +765,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         }
 
         webview::webview window(options.debug, nullptr);
-        LauncherApp app(window, options.installRoot, executablePath, uiPath, options.debug);
+        LauncherApp app(window, options.installRoot, executablePath, uiPath, options.debug, options.noSelfUpdate);
 
         window.set_title("Fetcher Launcher");
         SetLauncherWindowIcon(window);
@@ -763,6 +781,34 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             return "{}";
         });
         window.bind("fetcherCommand", [&app](const std::string &request) { return app.Command(request); });
+        window.bind("fetcherPickPath", [&window](const std::string &arguments) {
+            const auto kind = fetcher::Json::parse(arguments).at(0).get<std::string>();
+            IFileDialog *raw = nullptr;
+            if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER,
+                                        IID_PPV_ARGS(&raw))))
+                return fetcher::Json("").dump();
+            auto release = [](IFileDialog *dialog) { dialog->Release(); };
+            std::unique_ptr<IFileDialog, decltype(release)> dialog(raw, release);
+            DWORD flags = 0;
+            dialog->GetOptions(&flags);
+            if (kind == "folder")
+                flags |= FOS_PICKFOLDERS;
+            dialog->SetOptions(flags | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+            const auto owner = window.window();
+            if (FAILED(dialog->Show(owner.ok() ? static_cast<HWND>(owner.value()) : nullptr)))
+                return fetcher::Json("").dump();
+            IShellItem *item = nullptr;
+            if (FAILED(dialog->GetResult(&item)))
+                return fetcher::Json("").dump();
+            PWSTR path = nullptr;
+            const auto result = item->GetDisplayName(SIGDN_FILESYSPATH, &path);
+            item->Release();
+            if (FAILED(result))
+                return fetcher::Json("").dump();
+            auto selected = fetcher::utf8(path);
+            CoTaskMemFree(path);
+            return fetcher::Json(selected).dump();
+        });
         window.bind("fetcherOpenInstallFolder",
                     [&app](const std::string &) { return app.OpenInstallFolder(); });
         if (options.uiSmokeTest) {

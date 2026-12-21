@@ -6,7 +6,8 @@ browser download handler and downloader modules. UMO's upstream files are not mo
 
 ## Player flow
 
-1. Under **Mods**, choose **Install / repair UMO helper**. This downloads about 50 MB plus source
+1. Open **Nexus downloads** in the server's **View Mods** or **Update** dialog and choose
+   **Install / repair UMO helper**. This downloads about 50 MB plus source
    from the pinned upstream release. Nothing is downloaded or authenticated on launcher startup.
 2. Choose **Connect Nexus through UMO** and authorise UMO in your browser. The separate console
    is for UMO's fallback key entry if browser sign-in fails. Never send a key to a server operator.
@@ -14,7 +15,7 @@ browser download handler and downloader modules. UMO's upstream files are not mo
    This is an explicit opt-in Windows-user NXM association. It replaces the current link handler;
    **Restore previous Nexus link handler** restores its prior values. Premium automatic downloads
    do not need this association. Manual exact-file archive import also remains available.
-4. Review/accept a server profile and choose **Prepare profile**. Free accounts choose Nexus's
+4. Review the server requirements and choose **Download and Set Up** or **Update**. Free accounts choose Nexus's
    **Mod manager download / Slow download** for each requested file and allow the link to open Fetcher.
    Nexus determines eligibility, limits and availability. Locked/removed files may need manual import
    or an updated server manifest; the launcher does not bypass these restrictions.

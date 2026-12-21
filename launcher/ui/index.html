@@ -31,7 +31,6 @@
         --control-hover: #3e4045;
         --field: #161719;
         --selection: #3e4146;
-        --row-hover: #303236;
         --heading-font: "Segoe UI", system-ui, sans-serif;
         --heading-shadow: 0 1px 0 #858589, 0 2px 0 #111214, 0 4px 8px #0009;
         --text-shadow: 0 1px 1px #000c;
@@ -52,7 +51,6 @@
         --control-hover: #2c2c2c;
         --field: #050505;
         --selection: #1c3527;
-        --row-hover: #1a1a1a;
         --heading-shadow: 0 2px 0 #000, 0 0 24px #b9f4d115;
       }
       :root[data-theme="space"] {
@@ -72,7 +70,6 @@
         --control-hover: #46413a;
         --field: #101011;
         --selection: #4a4031;
-        --row-hover: #302d29;
         --heading-shadow: 0 2px 0 #261e14, 0 4px 12px #000;
       }
       :root[data-theme="ember"] {
@@ -93,7 +90,6 @@
         --control-hover: #594237;
         --field: #1b1512;
         --selection: #5b3e30;
-        --row-hover: #3c2d26;
         --heading-font: Georgia, "Times New Roman", serif;
         --heading-shadow: 0 1px 0 #bc8463, 0 2px 0 #170e09, 0 4px 9px #000b;
       }
@@ -115,6 +111,11 @@
         text-shadow: var(--text-shadow);
         accent-color: var(--gold);
       }
+      #rocketView { display: inline-flex; align-items: center; justify-content: center; }
+      body.rocket-view header { visibility: hidden; }
+      body.rocket-view .shell { visibility: hidden; }
+      body.rocket-view #rocketView { visibility: visible; opacity: .35; }
+      body.rocket-view #rocketView:hover, body.rocket-view #rocketView:focus-visible { opacity: 1; }
       .float-layer {
         position: fixed;
         inset: 0;
@@ -349,18 +350,33 @@
         position: sticky;
         top: 0;
       }
+      .server-sort {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 0;
+        border: 0;
+        background: transparent;
+        color: inherit;
+        font: inherit;
+        letter-spacing: inherit;
+        text-transform: inherit;
+        white-space: nowrap;
+      }
+      .server-sort:not(:disabled):hover { background: transparent; color: var(--ink); }
+      th[aria-sort] .server-sort { color: var(--gold); }
+      .server-sort .sort-arrow { display: inline-block; width: 1em; }
+      th[aria-sort="ascending"] .sort-arrow::after { content: "↑"; }
+      th[aria-sort="descending"] .sort-arrow::after { content: "↓"; }
       td {
         padding: 13px 12px;
         border-bottom: 1px solid var(--line);
       }
-      tr.selected {
+      #serverRows tr:hover {
         background: var(--selection);
       }
-      tr.selected td:first-child {
-        border-left: 3px solid var(--gold);
-      }
-      tbody tr:hover {
-        background: var(--row-hover);
+      #serverRows tr:hover td:first-child {
+        box-shadow: inset 3px 0 var(--gold);
       }
       td button {
         padding: 5px 9px;
@@ -399,34 +415,6 @@
       .mono {
         font-family: Consolas, monospace;
         font-size: 12px;
-      }
-      .modlist {
-        list-style: none;
-        padding: 0;
-        margin: 0;
-      }
-      .modlist li {
-        display: flex;
-        align-items: center;
-        gap: 12px;
-        border-bottom: 1px solid var(--line);
-        padding: 11px 0;
-      }
-      .modlist input {
-        flex: 0;
-      }
-      .modlist .name {
-        flex: 1;
-      }
-      .badge {
-        font-size: 10px;
-        border: 1px solid var(--line);
-        border-radius: 3px;
-        padding: 3px 6px;
-        color: var(--gold);
-      }
-      .modlist button {
-        padding: 3px 9px;
       }
       .log {
         white-space: pre-wrap;
@@ -505,6 +493,27 @@
         text-shadow: var(--text-shadow);
       }
       dialog::backdrop { background: #000a; }
+      dialog:not(#themeDialog) { width: min(700px, calc(100vw - 48px)); }
+      dialog h2 { margin-top: 0; }
+      .dialog-actions { justify-content: flex-end; margin-top: 16px; }
+      .server-action { text-align: right; white-space: nowrap; }
+      .server-action button { min-width: 100px; }
+      .server-gear { min-width: 34px; padding-inline: 8px; }
+      progress { accent-color: var(--gold); }
+      .server-action progress { width: 100px; vertical-align: middle; }
+      .path-row input { min-width: 180px; flex: 1; }
+      .download-list { padding-left: 20px; }
+      .download-list li { margin-bottom: 9px; overflow-wrap: anywhere; }
+      .direct-controls { gap: 12px; }
+      .direct-controls label { display: flex; align-items: center; gap: 8px; }
+      .direct-controls input { font-size: 14px; }
+      #host { width: 220px; }
+      #port { width: 90px; }
+      .direct-login-option { display: inline-flex; align-items: center; gap: 8px; margin-top: 12px; }
+      .direct-login-option input { margin: 0; }
+      .launcher-footer { margin-top: 16px; }
+      #nexusOptions { margin-top: 16px; }
+      #exportUrlBox { margin-top: 12px; }
       .theme-grid {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -569,16 +578,16 @@
       </div>
       <div class="row">
         <span id="busy" class="status">Ready</span
+        ><button id="cancelPreview" hidden>Cancel preview</button
         ><button id="cancelUmo" hidden>Cancel Nexus operation</button
         ><button id="folder">Open folder</button
-        ><button id="play" class="primary">Play / Join server</button>
+        ><button id="rocketView" title="Hide interface" aria-label="Hide interface" aria-pressed="false"><svg width="22" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.6-7 10-7 10 7 10 7-3.6 7-10 7S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg></button>
       </div>
     </header>
     <div class="shell">
       <nav>
         <button data-page="servers" class="active">Servers</button
-        ><button data-page="mods">Mods &amp; load order</button
-        ><button data-page="updates">Updates</button>
+        ><button data-page="direct">Direct Connect</button>
         <div class="appearance">
           <button id="openTheme" aria-haspopup="dialog" aria-controls="themeDialog">
             <span class="eyebrow">Appearance</span>
@@ -590,40 +599,13 @@
       <main>
         <div id="notice" role="status"></div>
         <button id="restartLauncher" hidden>Restart launcher</button>
-        <div class="panel">
-          <div class="row between">
-            <div>
-              <label for="profile">ACTIVE MOD PROFILE</label>
-              <p
-                id="profileDescription"
-                class="muted"
-                style="font-size: 12px; margin: 6px 0 0"
-              ></p>
-            </div>
-            <select id="profile" aria-label="Active mod profile"></select>
-          </div>
-        </div>
         <section id="servers" class="page">
-          <div id="firstRun" class="panel" hidden>
-            <h3>Set up your installation</h3>
-            <p id="setupState" class="muted"></p>
-            <div class="row">
-              <button id="setupClient">Install / check client</button>
-              <button id="setupGame">Set game folder / prepare profile</button>
-            </div>
-            <p class="muted">
-              Select a server and its matching mod profile before playing. Your
-              owned Morrowind files stay in their original folder.
-            </p>
-          </div>
           <div class="row between toolbar">
-            <div>
-              <h2>Find your next server</h2>
-              <span class="muted"
-                >Public community servers and direct connections.</span
-              >
+            <h2>Server Browser</h2>
+            <div class="row">
+              <button id="createServer">Create Server</button>
+              <button id="refresh">Refresh servers</button>
             </div>
-            <button id="refresh">Refresh servers</button>
           </div>
           <div class="panel">
             <div class="row toolbar">
@@ -631,7 +613,7 @@
                 id="filter"
                 placeholder="Search servers or game modes"
                 aria-label="Filter servers"
-              /><label>Sort <select id="serverSort"><option value="name">Name</option><option value="ping">Ping</option><option value="players">Players</option></select></label><label
+              /><label
                 ><input id="favoritesOnly" type="checkbox" /> Favorites
                 only</label
               >
@@ -641,12 +623,13 @@
                 <thead>
                   <tr>
                     <th></th>
-                    <th>Server</th>
-                    <th>Players</th>
-                    <th title="Server-address round-trip: ICMP, or a TCP handshake on port 443 if echo is blocked. Game latency can differ.">Ping</th>
-                    <th>Game mode</th>
-                    <th>Region</th>
-                    <th>Protocol</th>
+                    <th scope="col"><button class="server-sort" data-server-sort="name">Server<span class="sort-arrow" aria-hidden="true"></span></button></th>
+                    <th scope="col"><button class="server-sort" data-server-sort="currentPlayers">Players<span class="sort-arrow" aria-hidden="true"></span></button></th>
+                    <th scope="col" title="Server-address round-trip: ICMP, or a TCP handshake on port 443 if echo is blocked. Game latency can differ."><button class="server-sort" data-server-sort="pingMs">Ping<span class="sort-arrow" aria-hidden="true"></span></button></th>
+                    <th scope="col"><button class="server-sort" data-server-sort="gameMode">Game mode<span class="sort-arrow" aria-hidden="true"></span></button></th>
+                    <th scope="col"><button class="server-sort" data-server-sort="country">Region<span class="sort-arrow" aria-hidden="true"></span></button></th>
+                    <th scope="col"><button class="server-sort" data-server-sort="access">Access<span class="sort-arrow" aria-hidden="true"></span></button></th>
+                    <th>Settings</th><th class="server-action">Action</th>
                   </tr>
                 </thead>
                 <tbody id="serverRows"></tbody>
@@ -655,254 +638,19 @@
             <p id="serverEmpty" class="muted">
               Refresh to browse public servers.
             </p>
-            <div class="details">
-              <label>DIRECT CONNECTION</label>
-              <div class="row" style="margin-top: 9px">
-                <input
-                  id="host"
-                  placeholder="Server hostname or IP"
-                  aria-label="Server hostname"
-                /><input
-                  id="port"
-                  type="number"
-                  value="25565"
-                  min="1"
-                  max="65535"
-                  aria-label="Server port"
-                  style="max-width: 110px"
-                /><button id="connect">Select server</button>
-              </div>
-              <div class="row" style="margin-top: 12px">
-                <input
-                  id="account"
-                  placeholder="Multiplayer account"
-                  aria-label="Multiplayer account"
-                  autocomplete="off"
-                />
-                <input
-                  id="character"
-                  placeholder="Character (optional)"
-                  aria-label="Multiplayer character"
-                  autocomplete="off"
-                />
-                <button id="saveIdentity">Save for this server</button>
-              </div>
-              <label
-                ><input id="autoEnter" type="checkbox" checked /> Enter the
-                selected character automatically</label
-              >
-              <p class="muted">
-                Use your game-server account, not your Nexus account. Leave
-                character blank to choose or create one in-game. No password is
-                stored here.
-              </p>
-            </div>
-          </div>
-          <p class="footer">
-            Select a server and its matching mod profile. Server owners can
-            provide a profile URL under Mods.
-          </p>
-        </section>
-        <section id="mods" class="page" hidden>
-          <h2>Mods &amp; load order</h2>
-          <p class="description">
-            Profiles keep each server's data paths and plugin order separate.
-            Required server plugins stay enabled; optional local plugins can be
-            managed below. Plugin masters are checked before launch.
-          </p>
-          <div class="panel">
-            <div class="row between toolbar">
-              <h3>Enabled content</h3>
-              <button id="rollbackProfile">Use previous manifest</button>
-              <button id="prepare" class="primary">
-                Download / prepare mods
-              </button>
-            </div>
-            <ol id="modRows" class="modlist"></ol>
-            <p id="modsEmpty" class="muted"></p>
-          </div>
-          <div class="grid">
-            <div class="panel">
-              <h3>Add an optional local mod</h3>
-              <label class="labelblock" for="modDir">Mod data directory</label
-              ><input
-                id="modDir"
-                class="wide"
-                placeholder="C:\\Mods\\My Mod"
-              /><label class="labelblock" for="modPlugin">Plugin filename</label
-              ><input
-                id="modPlugin"
-                class="wide"
-                placeholder="MyMod.esp"
-              /><button id="addMod" style="margin-top: 14px">
-                Add to this profile
-              </button>
-            </div>
-            <div class="panel">
-              <h3>Manual profile import (optional)</h3>
-              <p class="muted" style="font-size: 13px; line-height: 1.6">
-                Published server requirements are found automatically when you
-                select a server. For an unlisted profile, paste its manifest URL
-                or local JSON path here and review it before accepting.
-              </p>
-              <input
-                id="profileUrl"
-                class="wide"
-                placeholder="https://example.org/server-profile.json"
-              /><button id="addProfile" style="margin-top: 14px">
-                Review manifest
-              </button>
-              <pre id="packageSources" class="log"></pre>
-            </div>
-          </div>
-          <div id="profileReview" class="panel" hidden>
-            <h3>Review server requirements</h3>
-            <pre id="reviewDetails" class="log" style="max-height: 420px"></pre>
-            <p class="muted">
-              Accepting adds this profile. Prepare, Play and Install updates may
-              download its required archives. Review content from operators you
-              trust.
-            </p>
-            <button id="confirmProfile" class="primary">
-              Accept this manifest
-            </button>
-            <button id="dismissProfile">Cancel review</button>
-          </div>
-          <div class="panel">
-            <h3>Nexus and manually downloaded archives</h3>
-            <p class="muted">
-              Nexus controls automatic download eligibility. You can also open
-              the pinned file on Nexus, download it yourself and import the
-              archive. Its SHA-256 must match the server manifest. This
-              candidate supports ZIP, 7z and RAR archives. Encrypted and
-              multipart archives are unsupported.
-            </p>
-            <div class="row">
-              <select id="archivePackage" aria-label="Mod package"></select>
-              <button id="nexusPage">Open Nexus file</button>
-              <input
-                id="archivePath"
-                placeholder="C:\Downloads\exact-mod-file.zip"
-                aria-label="Downloaded archive path"
-              />
-              <button id="importArchive">Import archive</button>
-            </div>
-            <p id="nexusState" class="muted"></p>
-            <div class="row">
-              <button id="installUmo">
-                Install / repair UMO helper (50 MB)
-              </button>
-              <button id="connectUmo">Connect Nexus through UMO</button>
-              <button id="forgetUmo">Disconnect Nexus</button>
-              <button id="useUmo">Use UMO downloads</button>
-            </div>
-            <p class="muted">
-              UMO opens Nexus sign-in in your browser. Free accounts approve
-              each file with Mod manager download / Slow download; Premium
-              eligibility is checked by UMO. Fetcher verifies and installs the
-              exact server files. Manual import also works. If Nexus says the
-              download is starting but nothing happens, click its “Start
-              download manually” link to send it to the helper.
-            </p>
-            <div class="row">
-              <button id="enableNxm">
-                Use Fetcher for Nexus browser download links
-              </button>
-              <button id="restoreNxm">
-                Restore previous Nexus link handler
-              </button>
-            </div>
-            <p class="muted">
-              Browser links are opt-in: this changes this Windows user's NXM
-              handler, which may currently belong to another mod manager.
-              Restore it here when finished. Only the file currently requested
-              by Fetcher is accepted.
-            </p>
-            <details>
-              <summary>Personal API key testing (advanced)</summary>
-              <p class="muted">
-                For private testing of Fetcher's separate native Nexus API path.
-                UMO sign-in credentials stay inside the external helper.
-              </p>
-              <div class="row">
-                <input
-                  id="nexusKey"
-                  type="password"
-                  autocomplete="off"
-                  placeholder="Personal Nexus API key (private testing only)"
-                  aria-label="Nexus API key"
-                />
-                <button id="saveNexusKey">Save key locally</button>
-                <button id="forgetNexusKey">Forget key</button>
-              </div>
-            </details>
-          </div>
-          <div class="panel">
-            <h3>Your Morrowind installation</h3>
-            <p class="muted" style="font-size: 13px">
-              Use your own Data Files directory containing Morrowind, Tribunal
-              and Bloodmoon. The launcher does not download the game.
-            </p>
-            <div class="row">
-              <input
-                id="gameData"
-                placeholder="Morrowind Data Files directory"
-                aria-label="Morrowind data folder"
-              /><button id="setGameData">Save folder</button
-              ><button id="wizard">Setup wizard</button>
-            </div>
           </div>
         </section>
-        <section id="updates" class="page" hidden>
-          <h2>Client &amp; profile updates</h2>
-          <p class="description">
-            Native downloads, SHA-256 verification and package installation.
-            Update operations preserve your main configuration, saves and
-            character profiles.
-          </p>
+        <section id="direct" class="page" hidden>
+          <h2>Direct Connect</h2>
           <div class="panel">
-            <h3 id="updateTitle">Check the selected profile</h3>
-            <p id="updateMessage" class="muted">
-              Updates are checked when the launcher opens. You can check again here.
-            </p>
-            <div class="row">
-              <button id="check">Check for updates</button
-              ><button id="update" class="primary">Install updates</button
-              ><button id="repair">Verify files / repair</button>
+            <p class="muted">Ask the host for the required mods and load order. Direct Connect uses your own openmw.cfg.</p>
+            <div class="row direct-controls">
+              <label>Server <input id="host" placeholder="Hostname or IP" /></label>
+              <label>Port <input id="port" type="number" value="25565" min="1" max="65535" /></label>
+              <button id="directSettings">Account settings</button>
+              <button id="connect" class="primary">Join</button>
             </div>
-            <p class="footer">
-              Existing installation uses its current mod configuration. Legacy
-              UMO mod-list installation remains available through the separate
-              updater scripts during migration.
-            </p>
-          </div>
-          <div class="panel">
-            <h3>Storage</h3>
-            <p id="storageFree" class="muted"></p>
-            <p id="storageEstimate" class="muted">Estimate the selected profile before preparing it.</p>
-            <div class="row">
-              <button id="estimateStorage">Estimate selected profile</button>
-              <button id="scanCache">Preview unused cache</button>
-              <button id="cleanCache" disabled>Remove listed unused cache</button>
-            </div>
-            <p id="cleanupMessage" class="muted">Preview first. Active and saved profiles and rollback references are protected.</p>
-            <ul id="cacheCandidates" class="mono" style="max-height: 180px; overflow: auto"></ul>
-            <p class="footer">Sizes are estimates of logical files; shared or compressed files may free less space.
-              Legacy/manual mod folders, saves and character data are never removed here.</p>
-            <p id="legacyCleanupMessage" class="muted" hidden></p>
-          </div>
-          <div class="panel">
-            <h3>Restore a previous update</h3>
-            <p class="muted">
-              Restore the files saved before a completed launcher or client
-              update. Close the game first. The launcher restarts if its own files change.
-              A restore stops if it would overwrite files edited
-              since the update.
-            </p>
-            <div class="row">
-              <select id="updateBackup" aria-label="Previous update"></select>
-              <button id="restoreUpdate">Restore selected update</button>
-            </div>
+            <label class="direct-login-option"><input id="manualLogin" type="checkbox" /> Open the in-game login form</label>
           </div>
         </section>
         <section class="panel">
@@ -915,9 +663,137 @@ Fetcher native launcher ready.
 </pre
           >
         </section>
-        <div id="installRoot" class="footer mono"></div>
+        <div id="installRoot" class="footer mono launcher-footer"></div>
       </main>
     </div>
+    <dialog id="requirementsDialog" aria-labelledby="requirementsTitle">
+      <h2 id="requirementsTitle">Required Mods</h2>
+      <div id="requirementsBody"></div>
+      <details id="nexusOptions" hidden>
+        <summary>Nexus downloads</summary>
+        <p class="muted">
+          Connect Nexus through UMO or import the exact archive required by
+          this server. Fetcher checks its SHA-256 against the server manifest.
+        </p>
+        <div class="row">
+          <select id="archivePackage" aria-label="Mod package"></select>
+          <button id="nexusPage">Open Nexus file</button>
+          <input
+            id="archivePath"
+            placeholder="C:\Downloads\exact-mod-file.zip"
+            aria-label="Downloaded archive path"
+          />
+          <button id="importArchive">Import archive</button>
+        </div>
+        <p id="nexusState" class="muted"></p>
+        <div class="row">
+          <button id="installUmo">
+            Install / repair UMO helper (50 MB)
+          </button>
+          <button id="connectUmo">Connect Nexus through UMO</button>
+          <button id="forgetUmo">Disconnect Nexus</button>
+          <button id="useUmo">Use UMO downloads</button>
+        </div>
+        <p class="muted">
+          UMO opens Nexus sign-in in your browser. Free accounts approve
+          each file with Mod manager download / Slow download; Premium
+          eligibility is checked by UMO. Fetcher verifies and installs the
+          exact server files. Manual import also works. If Nexus says the
+          download is starting but nothing happens, click its “Start
+          download manually” link to send it to the helper.
+        </p>
+        <div class="row">
+          <button id="enableNxm">
+            Use Fetcher for Nexus browser download links
+          </button>
+          <button id="restoreNxm">
+            Restore previous Nexus link handler
+          </button>
+        </div>
+        <p class="muted">
+          Browser links are opt-in: this changes this Windows user's NXM
+          handler, which may currently belong to another mod manager.
+          Restore it here when finished. Only the file currently requested
+          by Fetcher is accepted.
+        </p>
+        <details>
+          <summary>Personal API key testing (advanced)</summary>
+          <p class="muted">
+            For private testing of Fetcher's separate native Nexus API path.
+            UMO sign-in credentials stay inside the external helper.
+          </p>
+          <div class="row">
+            <input
+              id="nexusKey"
+              type="password"
+              autocomplete="off"
+              placeholder="Personal Nexus API key (private testing only)"
+              aria-label="Nexus API key"
+            />
+            <button id="saveNexusKey">Save key locally</button>
+            <button id="forgetNexusKey">Forget key</button>
+          </div>
+        </details>
+      </details>
+      <div class="row dialog-actions">
+        <button id="cancelUmoInDialog" hidden>Cancel Nexus operation</button>
+        <button data-close="requirementsDialog">Cancel</button>
+        <button id="installRequirements" class="primary">Download and Set Up</button>
+      </div>
+    </dialog>
+    <dialog id="identityDialog" aria-labelledby="identityTitle">
+      <h2 id="identityTitle">Server Account</h2>
+      <p id="identityServer" class="muted"></p>
+      <label class="labelblock" for="account">Multiplayer account</label>
+      <input id="account" class="wide" autocomplete="off" />
+      <label class="labelblock" for="character">Character (optional)</label>
+      <input id="character" class="wide" autocomplete="off" />
+      <label><input id="autoEnter" type="checkbox" checked /> Enter the selected character automatically</label>
+      <div class="row dialog-actions">
+        <button data-close="identityDialog">Cancel</button><button id="saveIdentity" class="primary">Save</button>
+      </div>
+    </dialog>
+    <dialog id="gameDialog" aria-labelledby="gameTitle">
+      <h2 id="gameTitle">Locate Morrowind</h2>
+      <p>Select your Morrowind installation or its Data Files folder to continue.</p>
+      <div class="row path-row"><input id="gamePath" aria-label="Morrowind installation folder" /><button id="browseGame">Browse…</button></div>
+      <p id="gameError" role="status"></p>
+      <div class="row dialog-actions">
+        <button data-close="gameDialog">Cancel</button><button id="continueGame" class="primary">Continue</button>
+      </div>
+    </dialog>
+    <dialog id="createDialog" aria-labelledby="createTitle">
+      <h2 id="createTitle">Create Server Mod Pack</h2>
+      <p>Use a working openmw.cfg to create the mod download and launcher profile for your server. Publish them after setting up your dedicated server.</p>
+      <label class="labelblock" for="exportMethod">Download method</label>
+      <select id="exportMethod"><option value="zip">Hosted ZIP</option><option value="umo">Existing UMO list</option></select>
+      <p id="exportHelp" class="muted"></p>
+      <div class="grid">
+        <label>Server name <input id="exportName" class="wide" value="My Fetcher Server" /></label>
+        <label>Server ID <input id="exportId" class="wide" value="my-fetcher-server" /></label>
+        <label>Server hostname <input id="exportHost" class="wide" placeholder="play.example.org" /></label>
+        <label>Port <input id="exportPort" type="number" min="1" max="65535" value="25565" class="wide" /></label>
+        <label>Pack version <input id="exportVersion" class="wide" value="1.0" /></label>
+      </div>
+      <label class="labelblock" for="exportConfig">Reference openmw.cfg</label>
+      <div class="row path-row"><input id="exportConfig" /><button id="browseConfig">Browse…</button></div>
+      <label class="labelblock" for="exportFolder">Output folder</label>
+      <div class="row path-row"><input id="exportFolder" /><button id="browseExport">Browse…</button></div>
+      <div id="exportUmo" hidden>
+        <label class="labelblock" for="umoList">UMO list JSON file</label>
+        <div class="row path-row"><input id="umoList" /><button id="browseUmo">Browse…</button></div>
+      </div>
+      <div id="exportUrlBox">
+        <button id="buildZip">Create ZIP</button><progress id="exportProgress" aria-label="Creating mod pack ZIP" hidden></progress>
+        <p id="exportResult" class="muted"></p>
+        <label class="labelblock" for="zipUrl">Public ZIP URL after upload</label>
+        <input id="zipUrl" class="wide" type="url" placeholder="https://example.org/my-mod-pack.zip" />
+      </div>
+      <p id="publishStatus" role="status"></p>
+      <div class="row dialog-actions">
+        <button data-close="createDialog">Close</button><button id="writeProfile" class="primary">Save Launcher Profile</button>
+      </div>
+    </dialog>
     <dialog id="themeDialog" aria-labelledby="themeTitle">
       <div class="row between">
         <div><span class="eyebrow">Make it yours</span><h2 id="themeTitle">Choose your atmosphere</h2></div>
@@ -1024,19 +900,56 @@ Fetcher native launcher ready.
             b.classList.toggle("active", b.dataset.page === name),
           );
       }
+      let installingServer, requirementsAction, identityServer, afterGameFolder, resumeJoin;
+      let updateProgress;
+      let currentAction = "";
+      let umoActive = false;
+      let directInitialized = false;
+      let serverSortColumn = "name";
+      let serverSortDirection = 1;
+      const serverSortButtons = document.querySelectorAll("[data-server-sort]");
+      const isPreviewAction = (op) => op === "serverDetails" || op === "clientDetails";
+      const addressFor = ({ host, port }) =>
+        (host.includes(":") ? "[" + host + "]" : host) + ":" + port;
+      const endpointFor = ({ host, port }) => ({ host, port });
+      const hasPing = ({ pingMs }) => Number.isFinite(pingMs) && pingMs >= 0;
+      const accessLabel = ({ passwordProtected }) =>
+        passwordProtected === true ? "Password" : passwordProtected === false ? "Open" : "Unknown";
+      function compareServers(a, b) {
+        let order;
+        if (serverSortColumn === "pingMs") {
+          // Unmeasured servers stay below measured servers in either direction.
+          if (hasPing(a) !== hasPing(b)) return hasPing(a) ? -1 : 1;
+          order = hasPing(a) ? a.pingMs - b.pingMs : 0;
+        } else if (serverSortColumn === "currentPlayers") {
+          order = a.currentPlayers - b.currentPlayers;
+        } else if (serverSortColumn === "access") {
+          order = accessLabel(a).localeCompare(accessLabel(b));
+        } else {
+          order = (a[serverSortColumn] || "").localeCompare(b[serverSortColumn] || "");
+        }
+        return serverSortDirection * order || a.name.localeCompare(b.name);
+      }
       async function action(op, values = {}) {
         if (busy) return;
         notice("");
+        currentAction = op;
+        updateProgress = null;
+        busy = true;
+        render();
         try {
           const r = await window.fetcherCommand({ op, ...values });
           if (!r.started) {
+            busy = false;
+            installingServer = null;
+            resumeJoin = null;
             notice(r.error);
-            return;
+            render();
           }
-          busy = true;
-          render();
         } catch (e) {
           busy = false;
+          installingServer = null;
+          resumeJoin = null;
           notice(String(e));
           render();
         }
@@ -1047,12 +960,16 @@ Fetcher native launcher ready.
         const query = $("filter").value.toLowerCase();
         let count = 0;
         const servers = [...(state?.servers || [])];
-        const sort = $("serverSort").value;
-        servers.sort((a, b) => (sort === "ping" ? (a.pingMs ?? Infinity) - (b.pingMs ?? Infinity) :
-          sort === "players" ? b.currentPlayers - a.currentPlayers : 0) || a.name.localeCompare(b.name));
+        servers.sort(compareServers);
+        for (const button of serverSortButtons) {
+          const header = button.parentElement;
+          if (button.dataset.serverSort === serverSortColumn)
+            header.setAttribute("aria-sort", serverSortDirection === 1 ? "ascending" : "descending");
+          else
+            header.removeAttribute("aria-sort");
+        }
         for (const s of servers) {
-          const address =
-            (s.host.includes(":") ? "[" + s.host + "]" : s.host) + ":" + s.port;
+          const address = addressFor(s);
           const favorite = (state.favorites || []).includes(address);
           if ($("favoritesOnly").checked && !favorite) continue;
           if (
@@ -1063,16 +980,10 @@ Fetcher native launcher ready.
             continue;
           count++;
           const row = element("tr");
-          row.classList.toggle(
-            "selected",
-            state.host === s.host && state.port === s.port,
-          );
+          row.dataset.address = address;
           const star = element("td");
           star.append(
-            button(favorite ? "★" : "☆", (e) => {
-              e.stopPropagation();
-              action("favorite", { host: s.host, port: s.port });
-            }),
+            button(favorite ? "★" : "☆", () => action("favorite", endpointFor(s))),
           );
           row.append(star);
           const name = element("td");
@@ -1081,31 +992,41 @@ Fetcher native launcher ready.
           const subtitle = element("div", address);
           subtitle.className = "server-address";
           name.append(title, subtitle);
-          if (s.profileAdvertised)
-            name.append(element("div", "Automatic server mod profile"));
-          if (s.profileUrl) {
-            name.append(
-              button("Review server mods", (event) => {
-                event.stopPropagation();
-                action("reviewProfile", {
-                  url: s.profileUrl,
-                  expectedHost: s.host,
-                  expectedPort: s.port,
-                });
-              }),
-            );
-          }
           row.append(name);
           for (const t of [
             s.currentPlayers + " / " + s.maxPlayers,
-            typeof s.pingMs === "number" ? `${s.pingMs} ms (${s.pingMethod || "ICMP"})` : "—",
+            hasPing(s) ? `${s.pingMs} ms (${s.pingMethod || "ICMP"})` : "—",
             s.gameMode,
             s.country || "—",
-            String(s.protocol),
+            accessLabel(s),
           ])
             row.append(element("td", t));
-          row.onclick = () =>
-            action("selectServer", { host: s.host, port: s.port });
+          const settings = element("td");
+          const gear = button("⚙", () => editIdentity(s));
+          gear.className = "server-gear";
+          gear.setAttribute("aria-label", `Account settings for ${s.name}`);
+          settings.append(gear);
+          row.append(settings);
+          const controls = element("td");
+          controls.className = "server-action";
+          if (installingServer === address && busy) {
+            const progress = element("progress");
+            progress.setAttribute("aria-label", `Installing mods for ${s.name}`);
+            controls.append(progress);
+          } else {
+            const mode = s.action || "join";
+            const control = button(
+              mode === "install" ? "View Mods" : mode === "update" ? "Update" : "Join",
+              () => {
+                if (mode === "join") withGameFolder(() => checkBeforeJoin("joinServer", endpointFor(s)));
+                else reviewServer(s, mode);
+              },
+            );
+            control.className = "primary";
+            controls.append(control);
+          }
+          row.append(controls);
+          row.querySelectorAll("button").forEach((b) => (b.disabled = busy));
           body.append(row);
         }
         $("serverEmpty").hidden = count !== 0;
@@ -1120,165 +1041,49 @@ Fetcher native launcher ready.
         while (value >= 1024 && unit < units.length - 1) { value /= 1024; unit++; }
         return `${value.toFixed(unit ? 1 : 0)} ${units[unit]}`;
       }
+      function operationStatus() {
+        if (!busy) return "Ready";
+        if (currentAction === "restartLauncher") return "Restarting launcher...";
+        if (updateProgress) {
+          const { phase, percent } = updateProgress;
+          const label = phase === "download" ? "Downloading update..." : "Installing update...";
+          return percent >= 0 ? `${label} ${percent}%` : label;
+        }
+        if (isPreviewAction(currentAction) && !requirementsAction) return "Finishing preview request…";
+        if (["startup", "clientDetails", "updateEngine"].includes(currentAction)) return "Checking for updates...";
+        return currentAction === "serverDetails" ? "Loading preview…" : "Working…";
+      }
+      function renderCancellation() {
+        const previewing = busy && isPreviewAction(currentAction);
+        $("busy").textContent = operationStatus();
+        $("cancelPreview").hidden = !previewing || !requirementsAction;
+        $("cancelPreview").disabled = false;
+        const inDialog = $("requirementsDialog").open;
+        $("cancelUmo").hidden = !umoActive || inDialog;
+        $("cancelUmoInDialog").hidden = !umoActive || !inDialog;
+        $("cancelUmo").disabled = false;
+        $("cancelUmoInDialog").disabled = false;
+      }
       function render() {
         document
           .querySelectorAll("button,select")
           .forEach((b) => (b.disabled = busy));
-        $("busy").textContent = busy ? "Working…" : "Ready";
-        $("cancelUmo").hidden = !busy;
-        $("cancelUmo").disabled = false;
-        $("profile").replaceChildren();
-        for (const p of state?.profiles || [])
-          $("profile").append(new Option(p.name, p.id));
+        renderCancellation();
         if (!state) return;
         applyTheme(state.theme);
         $("restartLauncher").hidden = !state.restartRequired;
-        $("profile").value = state.selectedProfile;
         const p = state.profiles.find((p) => p.id === state.selectedProfile);
-        $("profileDescription").textContent = p?.description || "";
-        $("host").value = state.host || "";
-        $("port").value = state.port || 25565;
-        $("account").value = state.identity?.account || "";
-        $("character").value = state.identity?.character || "";
-        $("autoEnter").checked = state.identity?.autoEnter !== false;
-        $("gameData").value = state.gameData || "";
-        const setup = state.setup || {};
-        $("firstRun").hidden = !!(
-          setup.clientInstalled &&
-          setup.gameDataReady &&
-          setup.profilePrepared
-        );
-        $("setupState").textContent = [
-          setup.clientInstalled
-            ? "Client installed."
-            : "Install the game client from Updates.",
-          setup.gameDataReady
-            ? "Owned game files located."
-            : "Set your Morrowind Data Files folder under Mods.",
-          setup.profilePrepared
-            ? "Selected profile configured."
-            : "Choose a matching server profile, then Prepare profile under Mods.",
-        ].join(" ");
+        if (!directInitialized) {
+          $("host").value = state.host || "";
+          $("port").value = state.port || 25565;
+          directInitialized = true;
+        }
+        $("rocketView").disabled = busy;
+        $("exportProgress").hidden = !busy || currentAction !== "exportZip";
+        $("writeProfile").disabled = busy ||
+          ($("exportMethod").value === "zip" && !state.serverExport?.zip);
         $("installRoot").textContent = state.installRoot;
         serverRows();
-        $("modRows").replaceChildren();
-        let optional = 0;
-        for (const m of state.mods || []) {
-          const row = element("li");
-          const box = element("input");
-          box.type = "checkbox";
-          box.checked = m.enabled;
-          box.disabled = busy || m.required;
-          const index = optional;
-          if (!m.required) optional++;
-          box.onchange = () =>
-            action("editMod", { index, enabled: box.checked });
-          row.append(box);
-          const name = element("span", m.name);
-          name.className = "name";
-          row.append(name);
-          const badge = element("span", m.required ? "REQUIRED" : "LOCAL");
-          badge.className = "badge";
-          row.append(badge);
-          if (!m.required) {
-            row.append(
-              button("↑", () => action("editMod", { index, move: -1 })),
-              button("↓", () => action("editMod", { index, move: 1 })),
-            );
-          }
-          $("modRows").append(row);
-        }
-        $("modsEmpty").textContent =
-          p?.mode === "installed"
-            ? "Using your current openmw.cfg unchanged. Select a managed profile for automatic mod preparation."
-            : state.mods?.length
-              ? ""
-              : "No plugins in this profile.";
-        $("addMod").disabled = busy || p?.mode === "installed";
-        $("prepare").disabled = busy || p?.mode === "installed";
-        const displayUrl = (url) => String(url || "").split(/[?#]/)[0];
-        const describePackage = (d) => {
-          const source = d.nexus
-            ? `Nexus: ${d.nexus.game} / mod ${d.nexus.modId} / file ${d.nexus.fileId}`
-            : d.repository
-              ? `${d.repository} / ${d.releaseTag} / ${d.assetName}`
-              : displayUrl(d.url);
-          return (
-            `${d.name || d.id}${d.version ? " / " + d.version : ""}\n${source}\nSHA-256: ${d.sha256 || "resolved during review"}\nData directories: ${(d.dataDirs || ["package manifest"]).join(", ")}` +
-            `\nArchive: ${d.archiveFormat || "auto-detect"}` +
-            (d.fomod
-              ? `\nFOMOD: ${d.fomod.config}\nServer-pinned installer choices:\n` +
-                (d.fomod.selections.length
-                  ? d.fomod.selections
-                      .map(
-                        (s) =>
-                          `${s.step} / ${s.group}: ${s.plugins.join(", ") || "(none)"}`,
-                      )
-                      .join("\n")
-                  : "No option groups pinned")
-              : "") +
-            ((d.actions || []).length
-              ? "\nFile layout operations:\n" +
-                d.actions
-                  .map((op) =>
-                    op.action === "remove"
-                      ? `Remove ${op.path}`
-                      : op.action === "restoreGameAssets"
-                        ? `Restore ${op.files.length} assets from your owned Morrowind files${op.force ? " (replace existing)" : ""}:\n` +
-                          op.files
-                            .map(
-                              (file) =>
-                                `  ${file.archive || "Data Files"}: ${file.sourcePath} -> ${file.patch.path}\n    SHA-256 ${file.patch.sourceSha256} -> ${file.patch.outputSha256}`,
-                            )
-                            .join("\n")
-                        : op.action === "patch"
-                          ? `Patch ${op.path}${op.create ? " (create if absent)" : ""}\n  SHA-256 ${op.sourceSha256} -> ${op.outputSha256}`
-                          : `${op.action === "copy" ? "Copy" : "Move"} ${op.src} -> ${op.dst}${op.force ? " (replace existing)" : ""}`,
-                  )
-                  .join("\n")
-              : "")
-          );
-        };
-        $("packageSources").textContent = [
-          p?._sourceUrl
-            ? "Manifest: " + displayUrl(p._sourceUrl)
-            : "Local launcher profile",
-          "Version: " + (p?.version || "unversioned"),
-          ...(p?.packages || []).map(describePackage),
-        ].join("\n\n");
-        const review = state.profileReview?.profile;
-        $("profileReview").hidden = !review;
-        if (review) {
-          const prior = state.profiles.find((old) => old.id === review.id);
-          const changed = (review.packages || []).filter(
-            (d) =>
-              !(prior?.packages || []).some(
-                (old) =>
-                  old.id === d.id && JSON.stringify(old) === JSON.stringify(d),
-              ),
-          );
-          $("reviewDetails").textContent = [
-            `${review.name} / ${review.version}`,
-            `Server: ${review.host}:${review.port}`,
-            "Manifest source: " + displayUrl(review._sourceUrl),
-            prior
-              ? `Update from ${prior.version}: ${changed.length} new/changed package definitions`
-              : "New server profile",
-            "Changed requirements must be accepted before use. Source hashes pin bytes; they do not certify a mod's safety.",
-            ...(review.packages || []).map(describePackage),
-            "Required plugin order:\n" + review.content.join("\n"),
-            "Groundcover: " + (review.groundcover || []).join(", "),
-            "Archives: " +
-              (
-                review.fallbackArchives || [
-                  "Morrowind.bsa",
-                  "Tribunal.bsa",
-                  "Bloodmoon.bsa",
-                ]
-              ).join(", "),
-          ].join("\n\n");
-        }
-        $("rollbackProfile").disabled = busy || !state.canRollbackProfile;
         const oldPackage = $("archivePackage").value;
         $("archivePackage").replaceChildren();
         for (const d of p?.packages || [])
@@ -1306,89 +1111,86 @@ Fetcher native launcher ready.
         $("useUmo").disabled = busy || state.nexusProvider === "umo";
         $("enableNxm").disabled = busy || !umo.installed || umo.browserLinks;
         $("restoreNxm").disabled = busy || !umo.browserLinks;
-        const status = state.status;
-        $("updateTitle").textContent =
-          status?.status === "current"
-            ? "Ready to play"
-            : status?.status === "updateAvailable"
-              ? "Update available"
-              : "Check the selected profile";
-        $("updateMessage").textContent =
-          status?.message ||
-          "Compare the client and selected profile with published releases.";
-        const selectedBackup = $("updateBackup").value;
-        $("updateBackup").replaceChildren();
-        for (const backup of state.updateBackups || [])
-          $("updateBackup").append(
-            new Option(
-              `${backup.kind === "tools" ? "Launcher/tools" : "Client"} - ${backup.files} files - ${backup.id}`,
-              backup.id,
-            ),
-          );
-        if (
-          [...$("updateBackup").options].some((o) => o.value === selectedBackup)
-        )
-          $("updateBackup").value = selectedBackup;
-        $("restoreUpdate").disabled = busy || !$("updateBackup").value;
-        const disk = state.disk || {};
-        $("storageFree").textContent = `${formatBytes(disk.availableBytes)} free on ${disk.volume || "the install volume"}`;
-        const storage = state.storage;
-        if (storage?.profile === state.selectedProfile) {
-          const unknown = (storage.unknownDownloads || 0) + (storage.unknownExtraction || 0) + (storage.unknownLayouts || 0);
-          $("storageEstimate").textContent = storage.managed === false ? "This profile uses existing/manual folders; their sizes are not estimated here." : `Selected content cache: ${formatBytes(storage.cachedBytes)}. Reported downloads: ${formatBytes(storage.downloadBytes)}. ` +
-            `Extraction: ${formatBytes(storage.extractionBytes)}; extra layouts: ${formatBytes(storage.layoutBytes)} (estimated). ` +
-            (unknown ? `${unknown} size estimates are incomplete or unknown. Extra owned-asset space may be needed.` : "No unknown package sizes.") +
-            " Client updates, backups and temporary files need additional space.";
-        } else $("storageEstimate").textContent = "Estimate the selected profile before preparing it. Unknown sizes are shown separately.";
-        const cleanup = state.cleanup;
-        $("cacheCandidates").replaceChildren();
-        const cacheKinds = { packages: "Package", layouts: "Prepared layout", downloads: "Archive" };
-        for (const candidate of cleanup?.candidates || [])
-          $("cacheCandidates").append(element("li", `${candidate.label || "Cached files"} · ${cacheKinds[candidate.kind]} · ${formatBytes(candidate.bytes)}`));
-        $("cleanupMessage").textContent = cleanup?.message || "Preview first. Active and saved profiles and rollback references are protected.";
-        if (cleanup?.candidates?.length)
-          $("cleanupMessage").textContent += ` ${cleanup.candidates.length} unused entries, up to ${formatBytes(cleanup.bytes)}; ${cleanup.retained} retained. Entries are fully verified again before removal.`;
-        $("cleanCache").disabled = busy || !cleanup?.canClean;
-        $("legacyCleanupMessage").hidden = !state.migration?.message;
-        $("legacyCleanupMessage").textContent = state.migration?.message || "";
-        document
-          .querySelectorAll("#modRows button")
-          .forEach((b) => (b.disabled = busy));
       }
       window.fetcherReceive = (event) => {
+        if (event.type === "update-progress") {
+          updateProgress = event;
+          renderCancellation();
+          return;
+        }
+        if (event.type === "umo-activity") {
+          umoActive = event.active;
+          renderCancellation();
+          return;
+        }
         if (event.type === "restarting") {
           busy = true;
+          currentAction = "restartLauncher";
           notice("Opening the updated launcher…");
           render();
           return;
         }
         if (event.type === "log") {
           log(event.text);
+          const packed = /Packed (\d+) \/ (\d+) files/.exec(event.text);
+          if (currentAction === "exportZip" && packed) {
+            $("exportProgress").max = Number(packed[2]);
+            $("exportProgress").value = Number(packed[1]);
+          }
           return;
         }
         if (event.type === "action-complete") {
           busy = false;
+          umoActive = false;
+          updateProgress = null;
           if (event.state) state = event.state;
+          if (isPreviewAction(event.action) && !requirementsAction) {
+            render();
+            return;
+          }
+          if (event.action === "installServer" || !event.ok) installingServer = null;
+          if (!event.ok && event.action === "gameData" && $("gameDialog").open)
+            $("gameError").textContent = event.error;
+          if (!event.ok && ["exportZip", "exportProfile"].includes(event.action))
+            $("publishStatus").textContent = event.error;
           if (!event.ok) {
+            resumeJoin = null;
+            requirementsAction = null;
             notice(event.error);
             log("Error: " + event.error + "\n");
           } else {
             log(event.action + " completed.\n");
             if (event.action === "startup") {
-              if (state?.status?.status === "updateAvailable")
-                notice("Updates are available. Open Updates to install them.");
-              else if (state?.status?.status === "checkFailed")
+              if (state?.status?.status === "checkFailed")
                 notice(state.status.message);
             }
-            if (
-              event.action === "reviewProfile" ||
-              event.action === "addProfile"
-            )
-              showPage("mods");
-            if (event.action === "prepare")
-              notice(
-                "Mod profile prepared. Play will use its generated load order.",
-              );
+            if (event.action === "installServer")
+              notice("Mods are ready. Select Join in the server browser.");
+            if (event.action === "clientDetails" && !state.engineUpdates?.length && requirementsAction?.join) {
+              const next = requirementsAction.join;
+              requirementsAction = null;
+              action(next.op, next.values);
+              return;
+            }
+            if (["updateEngine", "installServer"].includes(event.action) && resumeJoin) {
+              const next = resumeJoin;
+              resumeJoin = null;
+              if (!state.engineUpdates?.length) { action(next.op, next.values); return; }
+            }
+            if (event.action === "serverDetails" || (event.action === "clientDetails" && state.engineUpdates?.length))
+              openRequirements();
+            if (event.action === "gameData" && $("gameDialog").open) {
+              const resume = afterGameFolder;
+              $("gameDialog").close();
+              afterGameFolder = null;
+              resume?.();
+            }
+            if (event.action === "exportZip")
+              $("exportResult").textContent = state.serverExport.zip + " · " + formatBytes(state.serverExport.bytes);
+            if (event.action === "exportProfile")
+              $("publishStatus").textContent = "Saved " + state.serverExport.profilePath +
+                ". Place it beside server.cfg. Under [master], set public_listing = true and launcher_profile = launcher-profile.json.";
+
           }
           render();
         }
@@ -1401,50 +1203,181 @@ Fetcher native launcher ready.
       document.querySelectorAll("[data-theme-option]").forEach((b) =>
         b.onclick = () => action("theme", { id: b.dataset.themeOption }));
       $("refresh").onclick = () => action("refreshServers");
-      $("serverSort").onchange = serverRows;
+      for (const button of serverSortButtons) {
+        button.onclick = () => {
+          const column = button.dataset.serverSort;
+          serverSortDirection = column === serverSortColumn
+            ? -serverSortDirection
+            : column === "currentPlayers" ? -1 : 1;
+          serverSortColumn = column;
+          serverRows();
+        };
+      }
       $("restartLauncher").onclick = () => action("restartLauncher");
-      $("setupClient").onclick = () => showPage("updates");
-      $("setupGame").onclick = () => showPage("mods");
       $("filter").oninput = serverRows;
       $("favoritesOnly").onchange = serverRows;
-      $("profile").onchange = () =>
-        action("profile", { id: $("profile").value });
-      $("connect").onclick = () =>
-        action("selectServer", {
-          host: $("host").value.trim(),
-          port: Number($("port").value),
-        });
-      const identityFields = () => ({
-        account: $("account").value.trim(),
-        character: $("character").value.trim(),
-        autoEnter: $("autoEnter").checked,
+      const directEndpoint = () => ({ host: $("host").value.trim(), port: Number($("port").value) });
+      function validDirectEndpoint() {
+        const target = directEndpoint();
+        if (!target.host || !Number.isInteger(target.port) || target.port < 1 || target.port > 65535) {
+          notice("Enter a server hostname and a port from 1 to 65535.");
+          return null;
+        }
+        return target;
+      }
+      function editIdentity(server) {
+        identityServer = server;
+        const saved = state?.identities?.[addressFor(server)] || {};
+        $("identityServer").textContent = server.name || addressFor(server);
+        $("account").value = saved.account || "";
+        $("character").value = saved.character || "";
+        $("autoEnter").checked = saved.autoEnter !== false;
+        $("identityDialog").showModal();
+      }
+      function withGameFolder(next) {
+        if (state.setup.gameDataReady) { next(); return; }
+        afterGameFolder = next;
+        $("gameError").textContent = "";
+        $("gamePath").value = state.gameData || "";
+        $("gameDialog").showModal();
+      }
+      async function pick(kind, field) {
+        try {
+          const path = await window.fetcherPickPath(kind);
+          if (path) $(field).value = path;
+        } catch (e) {
+          notice(String(e));
+        }
+      }
+      function checkBeforeJoin(op, values) {
+        requirementsAction = { mode: "client", join: { op, values } };
+        action("clientDetails");
+      }
+      function reviewServer(server, mode) {
+        requirementsAction = { server, mode };
+        action("serverDetails", endpointFor(server));
+      }
+      function openRequirements() {
+        const details = state.serverDetails;
+        if (!details || !requirementsAction) return;
+        const mode = requirementsAction.mode;
+        $("requirementsTitle").textContent = mode === "client" ? "Client Update" :
+          (mode === "update" ? "Update " : "Required Mods for ") + requirementsAction.server.name;
+        $("installRequirements").textContent = mode === "install" ? "Download and Set Up" : "Update";
+        const list = element("ul");
+        list.className = "download-list";
+        let total = 0, unknown = false;
+        for (const d of details.downloads || []) {
+          const item = element("li");
+          let source = d.url;
+          if (!source && d.nexus)
+            source = "https://www.nexusmods.com/" + d.nexus.game + "/mods/" + d.nexus.modId +
+              "?tab=files&file_id=" + d.nexus.fileId;
+          item.append(element("strong", d.name), element("div", source || "Download source unavailable"),
+            element("small", d.cached ? "Already downloaded · " + formatBytes(d.size) : formatBytes(d.size)));
+          list.append(item);
+          if (!d.cached) {
+            if (typeof d.size === "number") total += d.size;
+            else unknown = true;
+          }
+        }
+        const content = element("details");
+        const plugins = element("ul");
+        for (const name of details.content || []) plugins.append(element("li", name));
+        content.append(element("summary", "Required plugins and scripts"), plugins);
+        const body = $("requirementsBody");
+        body.replaceChildren();
+        if (list.childElementCount) body.append(list);
+        else body.append(element("p", "No downloads are required."));
+        body.append(element("p", "Download size " + (unknown ? (total ? formatBytes(total) + " plus files of unknown size" : "unavailable") : formatBytes(total))));
+        body.append(element("p", formatBytes(details.disk?.availableBytes) + " free on " + (details.disk?.volume || "the install drive")));
+        body.append(element("p", "Install location " + (mode === "client" ? state.installRoot : details.destination)));
+        if (mode !== "client" && details.downloads.some((d) => d.engine))
+          body.append(element("p", "Client and launcher updates install to " + state.installRoot));
+        if (plugins.childElementCount) body.append(content);
+        $("nexusOptions").hidden = !details.downloads.some((download) => download.nexus && !download.cached);
+        $("nexusOptions").open = false;
+        $("requirementsDialog").showModal();
+      }
+      function setRocketView(enabled) {
+        document.body.classList.toggle("rocket-view", enabled);
+        const eye = $("rocketView");
+        eye.setAttribute("aria-pressed", String(enabled));
+        eye.title = enabled ? "Show interface (Esc)" : "Hide interface";
+        eye.setAttribute("aria-label", eye.title);
+      }
+      $("rocketView").onclick = () => setRocketView(!document.body.classList.contains("rocket-view"));
+      document.addEventListener("keydown", (event) => {
+        if (event.key === "Escape" && document.body.classList.contains("rocket-view")) setRocketView(false);
       });
-      $("saveIdentity").onclick = () => action("identity", identityFields());
-      $("play").onclick = () =>
-        action("launch", state?.host ? identityFields() : {});
-      $("prepare").onclick = () => action("prepare");
-      $("check").onclick = () => action("check");
-      $("update").onclick = () => action("update");
-      $("repair").onclick = () => action("repair");
-      $("estimateStorage").onclick = () => action("storageEstimate");
-      $("scanCache").onclick = () => action("scanCache");
-      $("cleanCache").onclick = () => action("cleanCache", { token: state.cleanup.token });
-      $("restoreUpdate").onclick = () =>
-        action("rollbackUpdate", { id: $("updateBackup").value });
-      $("wizard").onclick = () => action("wizard");
-      $("setGameData").onclick = () =>
-        action("gameData", { path: $("gameData").value.trim() });
-      $("addProfile").onclick = () => {
-        const source = $("profileUrl").value.trim();
-        action(
-          "reviewProfile",
-          /^https?:\/\//i.test(source) ? { url: source } : { path: source },
-        );
+      $("installRequirements").onclick = () => {
+        const review = requirementsAction;
+        const digest = state.serverDetails.digest;
+        $("requirementsDialog").close();
+        if (review.mode === "client") { resumeJoin = review.join || null; action("updateEngine"); return; }
+        resumeJoin = review.mode === "update" ? { op: "joinServer", values: endpointFor(review.server) } : null;
+        withGameFolder(() => {
+          installingServer = addressFor(review.server);
+          action("installServer", { ...endpointFor(review.server), digest });
+        });
       };
-      $("confirmProfile").onclick = () =>
-        action("confirmProfile", { token: state.profileReview.token });
-      $("dismissProfile").onclick = () => action("dismissProfile");
-      $("rollbackProfile").onclick = () => action("rollbackProfile");
+      $("directSettings").onclick = () => {
+        const target = validDirectEndpoint();
+        if (target) editIdentity(target);
+      };
+      $("connect").onclick = () => {
+        const target = validDirectEndpoint();
+        if (target) withGameFolder(() => checkBeforeJoin("joinDirect", { ...target, promptForLogin: $("manualLogin").checked }));
+      };
+      $("saveIdentity").onclick = () => {
+        const target = endpointFor(identityServer);
+        $("identityDialog").close();
+        action("identity", { ...target, account: $("account").value.trim(), character: $("character").value.trim(),
+          autoEnter: $("autoEnter").checked });
+      };
+      document.querySelectorAll("[data-close]").forEach((b) => b.onclick = () => $(b.dataset.close).close());
+      $("browseGame").onclick = () => pick("folder", "gamePath");
+      $("continueGame").onclick = () => action("gameData", { path: $("gamePath").value.trim() });
+      function exportMode() {
+        const hosted = $("exportMethod").value === "zip";
+        $("exportUmo").hidden = hosted;
+        $("exportUrlBox").hidden = !hosted;
+        $("exportHelp").textContent = hosted
+          ? "Create one archive from the configured mod folders. Upload the ZIP to an HTTPS host, then paste the download URL here."
+          : "Use your own pinned UMO JSON list so players can download the original archives.";
+        render();
+      }
+      $("createServer").onclick = () => {
+        const previous = state.serverExport;
+        if (!$("exportConfig").value && previous?.zip) {
+          $("exportId").value = previous.id;
+          $("exportVersion").value = previous.version;
+          $("exportResult").textContent = previous.zip + " · " + formatBytes(previous.bytes);
+        }
+        $("exportConfig").value ||= previous?.config || state.installRoot + "/openmw.cfg";
+        $("exportFolder").value ||= previous?.folder || state.installRoot;
+        exportMode();
+        $("createDialog").showModal();
+      };
+      $("exportMethod").onchange = exportMode;
+      $("browseConfig").onclick = () => pick("file", "exportConfig");
+      $("browseExport").onclick = () => pick("folder", "exportFolder");
+      $("browseUmo").onclick = () => pick("file", "umoList");
+      const exportFields = () => ({
+        method: $("exportMethod").value, config: $("exportConfig").value.trim(), folder: $("exportFolder").value.trim(),
+        umoList: $("umoList").value.trim(), url: $("zipUrl").value.trim(), name: $("exportName").value.trim(),
+        id: $("exportId").value.trim(), host: $("exportHost").value.trim(), port: Number($("exportPort").value),
+        version: $("exportVersion").value.trim(),
+      });
+      $("buildZip").onclick = () => {
+        $("publishStatus").textContent = "";
+        $("exportProgress").removeAttribute("value");
+        action("exportZip", exportFields());
+      };
+      $("writeProfile").onclick = () => {
+        $("publishStatus").textContent = "";
+        action("exportProfile", exportFields());
+      };
       $("archivePackage").onchange = render;
       $("nexusPage").onclick = () =>
         action("nexusPage", { id: $("archivePackage").value });
@@ -1463,14 +1396,16 @@ Fetcher native launcher ready.
       $("connectUmo").onclick = () => action("umoConnect");
       $("forgetUmo").onclick = () => action("umoForget");
       $("useUmo").onclick = () => action("nexusProvider", { provider: "umo" });
-      $("cancelUmo").onclick = () => window.fetcherCommand({ op: "cancelUmo" });
+      $("cancelPreview").onclick = () => {
+        requirementsAction = null;
+        notice("Preview cancelled.");
+        log("Preview cancelled.\n");
+        renderCancellation();
+      };
+      $("cancelUmo").onclick = $("cancelUmoInDialog").onclick = () => window.fetcherCommand({ op: "cancelUmo" });
+      $("requirementsDialog").addEventListener("close", renderCancellation);
       $("enableNxm").onclick = () => action("umoProtocol", { enable: true });
       $("restoreNxm").onclick = () => action("umoProtocol", { enable: false });
-      $("addMod").onclick = () =>
-        action("addMod", {
-          directory: $("modDir").value.trim(),
-          name: $("modPlugin").value.trim(),
-        });
       $("clearLog").onclick = () => {
         $("log").textContent = "";
       };
@@ -1487,18 +1422,126 @@ Fetcher native launcher ready.
         render();
         await window.fetcherUiReady?.();
         if (window.fetcherUiSmokeTest) {
+          const originalState = state;
+          const fixtureServer = {
+            name: "Test Server", host: "example.org", port: 25565, currentPlayers: 0, maxPlayers: 4,
+            action: "install", gameMode: "Co-op", passwordProtected: true, pingMs: 23, pingMethod: "TCP",
+          };
+          const otherServer = { ...fixtureServer, name: "Test Server Two", port: 25566, currentPlayers: 3, pingMs: null };
+          state = { ...state, ...endpointFor(fixtureServer), servers: [fixtureServer, otherServer] };
+          serverRows();
+          const [firstRow, secondRow] = $("serverRows").rows;
+          const showsPing = firstRow.cells[3].textContent === "23 ms (TCP)" && secondRow.cells[3].textContent === "—";
+          secondRow.cells[1].click();
+          const hoverOnly = !$("serverRows").querySelector(".selected") &&
+            [...document.styleSheets[0].cssRules].some((rule) => rule.selectorText === "#serverRows tr:hover" &&
+              rule.style.background === "var(--selection)");
+          const showsRequiredMods = $("serverRows").querySelector(".server-action button")?.textContent === "View Mods";
+          fixtureServer.action = "update";
+          serverRows();
+          const showsUpdate = $("serverRows").querySelector(".server-action button")?.textContent === "Update";
+          fixtureServer.action = "join";
+          serverRows();
+          const showsJoin = $("serverRows").querySelector(".server-action button")?.textContent === "Join";
+          const fasterServer = { ...fixtureServer, name: "Test Server Three", port: 25567, currentPlayers: 1, pingMs: 7 };
+          state.servers.push(fasterServer);
+          const [sortName, sortPlayers, sortPing] = serverSortButtons;
+          const firstServer = () => $("serverRows").rows[0].dataset.address;
+          sortName.click();
+          const sortsName = firstServer() === addressFor(otherServer) && sortName.parentElement.ariaSort === "descending";
+          sortPlayers.click();
+          const sortsPlayers = firstServer() === addressFor(otherServer);
+          sortPlayers.click();
+          const reversesPlayers = firstServer() === addressFor(fixtureServer);
+          sortPing.click();
+          const sortsPing = firstServer() === addressFor(fasterServer);
+          sortPing.click();
+          const reversesPing = firstServer() === addressFor(fixtureServer) &&
+            $("serverRows").rows[2].dataset.address === addressFor(otherServer);
+          state.serverDetails = {
+            downloads: [{ name: "Fixture ZIP", url: "https://example.org/mods.zip", size: 1024 }],
+            disk: { availableBytes: 1024 * 1024, volume: "C:" }, destination: "C:/Mods", content: ["Test.esp"],
+          };
+          requirementsAction = { server: fixtureServer, mode: "install" };
+          currentAction = "serverDetails";
+          busy = true;
+          renderCancellation();
+          const showsPreviewCancel = !$("cancelPreview").hidden && $("cancelUmo").hidden;
+          $("cancelPreview").click();
+          window.fetcherReceive({ type: "action-complete", action: "serverDetails", state, ok: true });
+          const cancelledPreviewStaysClosed = !$("requirementsDialog").open && $("cancelPreview").hidden;
+          requirementsAction = { server: fixtureServer, mode: "install" };
+          openRequirements();
+          const requirements = $("requirementsBody").textContent;
+          const showsDownload = requirements.includes("https://example.org/mods.zip") &&
+            requirements.includes("1.0 KiB") && requirements.includes("1.0 MiB") &&
+            requirements.includes("C:/Mods");
+          currentAction = "umoConnect";
+          busy = true;
+          window.fetcherReceive({ type: "umo-activity", active: true });
+          const cancelsNexusInDialog = !$("cancelUmoInDialog").hidden && $("cancelUmo").hidden;
+          window.fetcherReceive({ type: "umo-activity", active: false });
+          $("requirementsDialog").close();
+          currentAction = "installServer";
+          renderCancellation();
+          const hidesCancelForHostedInstall = $("cancelPreview").hidden && $("cancelUmo").hidden;
+          window.fetcherReceive({ type: "umo-activity", active: true });
+          const cancelsNexusDownload = !$("cancelUmo").hidden && $("cancelPreview").hidden;
+          window.fetcherReceive({ type: "umo-activity", active: false });
+          busy = false;
+          state.engineUpdates = [{ id: "client" }];
+          state.engineUpdatesChecked = true;
+          render();
+          const showsUpdateRequired = !$("rocketView").disabled;
+          $("rocketView").click();
+          const hidesInterface = document.body.classList.contains("rocket-view") && $("rocketView").getAttribute("aria-pressed") === "true";
+          $("rocketView").click();
+          const restoresInterface = !document.body.classList.contains("rocket-view");
+          currentAction = "startup";
+          busy = true;
+          render();
+          const showsUpdateCheck = $("busy").textContent === "Checking for updates...";
+          window.fetcherReceive({ type: "update-progress", phase: "download", percent: 37 });
+          const showsDownloadProgress = $("busy").textContent === "Downloading update... 37%";
+          window.fetcherReceive({ type: "update-progress", phase: "install", percent: 80 });
+          const showsInstallProgress = $("busy").textContent === "Installing update... 80%";
+          window.fetcherReceive({ type: "action-complete", action: "updateEngine",
+            state: { ...state, engineUpdates: [] }, ok: true });
+          const showsUpToDate = !$("rocketView").disabled &&
+            $("busy").textContent === "Ready";
+          showPage("direct");
+          const directControls = ["host", "port", "directSettings", "connect"].map(
+            (id) => $(id).getBoundingClientRect(),
+          );
+          const directControlsAligned = directControls.every((bounds, i) => bounds.width > 0 &&
+            Math.abs(bounds.top - directControls[0].top) < 1 &&
+            (i === 0 || bounds.left - directControls[i - 1].right >= 12));
+          showPage("servers");
+          serverSortColumn = "name";
+          serverSortDirection = 1;
+          state = originalState;
+          render();
           const checks = {
-            profileOptions: $("profile").options.length > 0,
             branding:
               document.querySelector("header h1")?.textContent === "FETCHER SIMULATOR",
             serverPage: !!$("servers"),
-            modPage: !!$("mods"),
-            updatesPage: !!$("updates"),
-            storageControls: !!$("estimateStorage") && !!$("scanCache") && $("cleanCache").disabled,
-            storageVolume: typeof state.disk?.availableBytes === "number" && !!$("storageFree").textContent,
-            automaticMigrationUi: !!$("legacyCleanupMessage") && !$("stageLegacy") && !$("finishLegacy"),
-            pingControls: !!$("serverSort") && !!document.querySelector('th[title*="round-trip"]'),
-            nexusControls: !!$("installUmo") && !!$("connectUmo"),
+            noModsPage: !$("mods") && !document.querySelector('[data-page="mods"]'),
+            noMaintenance: !$("openMaintenance") && !$("maintenanceDialog"),
+            serverFirstLayout: !!$("direct") && !!$("createServer") && !$("updates") &&
+              document.querySelector("#servers h2")?.textContent === "Server Browser",
+            serverDialogs: !!$("requirementsDialog") && !!$("identityDialog") && !!$("gameDialog"),
+            serverActions: showsRequiredMods && showsUpdate && showsJoin && showsDownload,
+            hoverOnly,
+            rocketView: hidesInterface && restoresInterface,
+            updateStatus: showsUpdateRequired && showsUpdateCheck && showsDownloadProgress &&
+              showsInstallProgress && showsUpToDate,
+            cancellablePreview: showsPreviewCancel && cancelledPreviewStaysClosed,
+            nexusCancellation: cancelsNexusInDialog && hidesCancelForHostedInstall && cancelsNexusDownload,
+            directControlsAligned,
+            headerSorting: sortsName && sortsPlayers && reversesPlayers && sortsPing && reversesPing,
+            pingControls: showsPing && !!document.querySelector('th[title*="round-trip"]'),
+            nexusControls: $("requirementsDialog").contains($("installUmo")) &&
+              $("requirementsDialog").contains($("connectUmo")),
             firstRunState: typeof state.setup?.clientInstalled === "boolean",
           };
           await window.fetcherUiSmokeComplete({
@@ -1508,6 +1551,9 @@ Fetcher native launcher ready.
           });
         } else {
           await action("startup");
+          setInterval(() => {
+            if (!busy && !document.body.classList.contains("rocket-view") && !document.querySelector("dialog[open]") && page === "servers") action("refreshServers");
+          }, 30000);
         }
       } catch (e) {
         notice("Native launcher bridge unavailable: " + e);
