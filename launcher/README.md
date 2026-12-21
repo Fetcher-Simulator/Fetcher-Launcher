@@ -8,16 +8,18 @@ launcher does not run PowerShell for its update/mod-profile actions.
 
 The complete [Fetcher Simulator Experimental client ZIP](https://github.com/Fetcher-Simulator/Fetcher-Simulator/releases/download/Fetcher-Simulator-Experimental/fetcher-simulator.zip)
 includes the launcher and optional Setup wizard. Extract it and open `FetcherLauncher.exe`.
-`FetcherSetup.exe` is an alternative downloader for the same client and tools. Launcher/tools
-updates move older Vehicles/Studio installations to the `Fetcher-Simulator-Experimental`
-client channel before checking for a game update.
+`FetcherSetup.exe` is an alternative downloader for the same client and tools. The default client
+channel is `Fetcher-Simulator-Experimental`. The native launcher honors an explicit local channel.
 
-For first installation, select your owned Morrowind `Data Files` under Mods and press
-**Save folder**, or use **Setup wizard** to import an existing Morrowind installation.
+Choose **View Mods** on a compatible server and review its requirements. Select **Download and
+Set Up**, then choose your owned Morrowind folder or Data Files when asked. Use the gear to set
+the account and character per endpoint. Select **Join** to connect, or **Update** to review a
+change and connect after installation. Direct Connect uses your existing `openmw.cfg`.
+
 The Windows client package must include `openmw-wizard.exe`, `openmw-iniimporter.exe`
 and the local Qt Windows/SVG plugins with `qt.conf`. CI and native Setup reject packages
 missing those files. If an older install says the wizard is missing, close the game and
-use **Updates → Install updates**.
+accept the client repair offered when connecting.
 
 The native bootstrap regression uses recording executables to test handoff and package
 rejection. Release acceptance must also start the real Qt wizard through the installed
@@ -30,7 +32,7 @@ Implemented:
   controls/panels and shadowed headings. Floating skooma rockets remain in every theme (subject to
   the existing reduced-motion preference). The local theme choice survives launcher updates and
   restarts in `_fetcher_launcher/settings.json`; no remote themes or fonts are loaded.
-- Updates → Storage: actual-volume free space, profile estimates and guarded unused-cache
+- Native storage commands provide actual-volume free space, profile estimates and guarded unused-cache
   preview/removal. Saved configurations and manual mod folders remain protected. See [STORAGE.md](STORAGE.md).
 - Public server browser using the game's live master service, search, favorites and direct connect.
 - Measured ICMP/TCP host ping and sorting in both browsers; see [PING.md](PING.md).
@@ -38,7 +40,7 @@ Implemented:
   replacements; no migration buttons. See [LEGACY-TRTD-MIGRATION.md](LEGACY-TRTD-MIGRATION.md).
 - Public Vanilla surf/truck/Studio profile and separate existing-installation connection route.
 - Automatic master-hosted owner profiles: no player JSON/URL paste, pinned content preparation on
-  Play, endpoint/digest validation and retention of existing profile settings. See PROFILE-FORMAT.md.
+  Join, endpoint/digest validation and retention of existing profile settings. See PROFILE-FORMAT.md.
 - Native WinHTTP release checks/downloads, GitHub SHA-256 validation, native ZIP/7z/RAR extraction, file receipts/cache,
   client and launcher/tools installation, update mutex and exception rollback with retained backups.
 - Per-server data paths/plugin order, TES3 master dependency checks, optional local mods and isolated configs.
@@ -49,7 +51,7 @@ Implemented:
 - Server-pinned XML FOMOD selections, option/flag validation and isolated selected-file layouts.
 - Windows-protected local Nexus keys, explicit redirect policy and mod executable/script rejection.
 - Existing-installation mode launches an already configured full mod setup unchanged.
-- Interrupted native client/tools updates restore their journaled files on restart. Updates exposes
+- Interrupted native client/tools updates restore their journaled files on restart. The native backend retains
   previous completed snapshots; restores refuse corrupt backups and post-update local edits.
 - Package cache verification records size/write-time metadata after hashing. Unchanged files reuse
   that result; changed files and legacy receipts are hashed, and explicit repair checks full hashes.
@@ -84,12 +86,12 @@ The Microsoft Edge WebView2 Runtime is required. C++ handles backend logic; HTML
 
 ```powershell
 .\release-assets\fetcher-launcher-native-candidate\FetcherLauncher.exe `
-  --install-root "C:\serena_workspaces_directory\Fetcher-Updater\release-assets\native-preview"
+  --no-self-update --install-root "$env:TEMP\FetcherPreview"
 ```
 
-Use this isolated directory when reviewing the candidate. Update buttons follow the **currently
-published** client/tools tags, which still contain the older public launcher until this candidate is
-released. Do not use a development game installation as a disposable update test.
+Use an isolated install root for development. The flag skips launcher/tools checks and installations.
+Client checks still use the configured release. Press the eye button to view the rockets and press
+it again or use Escape to restore the interface.
 
 Opening the GUI refreshes servers and checks launcher/client/profile updates without installing.
 Successful updates restart the GUI only when its executable or interface changed. The verified

@@ -51,7 +51,7 @@ jobs:
             -Tag "fetcher-tester-tools" `
             -TargetCommit "${{ github.sha }}" `
             -Title "Fetcher Simulator Updater and Tester Tools" `
-            -Notes "New testers can download the complete client ZIP from Fetcher-Simulator/Fetcher-Simulator, tag Fetcher-Simulator-Experimental; it includes FetcherLauncher.exe. FetcherSetup.exe is an alternative downloader. Existing installations use Updates > Install updates, which migrates older Vehicles/Studio client channels automatically. Setup-Fetcher-Updater.bat remains a legacy bootstrap." `
+            -Notes "Extract the complete Fetcher-Simulator-Experimental client ZIP or run FetcherSetup.exe. Choose View Mods on a compatible server, then Download and Set Up. Join and Direct Connect check for client updates. Older launchers can upgrade through Updates > Install updates." `
             -Assets @(
               "${{ github.workspace }}\release-assets\fetcher-tester-tools.zip"
               "${{ github.workspace }}\release-assets\FetcherSetup.exe"

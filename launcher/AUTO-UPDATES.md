@@ -1,32 +1,37 @@
 # Startup checks and automatic restart
 
-Opening the GUI renders the saved setup, then refreshes the master list and checks the published
-launcher/tools, client and selected profile. It performs metadata/receipt checks only: it does not
-install updates, launch the game, authorise Nexus or install UMO. Available updates appear in the
-global notice and Updates page. Network failures are logged and offer retry; a failed check alone
-does not block an otherwise usable saved installation. Known client/content updates still require
-installation before Play, and advertised profile validation on Play remains mandatory.
+Opening the GUI checks the registry and release metadata. The browser polls every 30 seconds
+while visible and idle. A separate worker fetches the registry and probes the hosts. An intervening
+foreground action invalidates the result. Only the affected cells, rows and ordering change.
+A failed poll leaves the previous list, notices and activity log intact.
 
-After successful Install updates, Repair or Restore, the GUI compares its loaded executable/UI
-snapshot with installed files. Client/content-only updates and updater-script-only changes do not
-restart it. Changed executable or UI files trigger a fresh staged GUI with the same installation
-root, saved identity/profile selection and debug setting. No game client is restarted or launched.
+Join and Direct Connect check the configured client and verify the local inventory. Server setup
+also checks the selected profile digest. Only the local channel and the fixed tester tools release
+can supply executables. The experimental channel uses protocol 27. A different known server protocol
+blocks joining while leaving the listing and mod review available. The launcher keeps one game
+client and uses separate server configurations, identities and load orders.
 
-Restart stages only files matching the installed tools inventory, under the installation lock.
-Missing files, mismatched hashes, extra UI files and duplicate runtime entries fail before handoff.
-Staged copies are hashed again. The new GUI confirms its bridge and initial render through a
-one-use local Windows event before the original window closes (15-second limit). Older rollback
-targets without this capability use Windows GUI input-idle/process checks. A failed handoff leaves
-the original window open with an error and Restart launcher retry button. An incomplete overall
-update stays open with its original error rather than silently discarding the failure.
+The review identifies client, launcher and mod downloads. Approval is tied to the reviewed releases.
+First-time **Download and Set Up** prepares the profile. **Update and join** continues the pending
+connection after successful installation. Cancellation or failure ends that attempt.
+Use `--no-self-update` to skip launcher/tools updates through staging and restarts.
 
-`launcherRestartHandshake: 1` in newly built tools inventories advertises readiness support.
-The marker is supplied by the tools packager, never by a server-owner profile. Headless request,
-updater/status and bootstrap operations retain their CLI behavior and never reopen a GUI just
-because a runtime changed. An already-running older build needs one manual reopen to gain the
-new capability; it cannot acquire restart logic from files it has not loaded.
+When a verified update changes the running executable or UI, the new process receives only the
+operation, endpoint and login-form preference. It uses the existing saved identity and revalidates
+the profile. A one-use Windows event grants permission after the new bridge acknowledges readiness
+within 15 seconds. The child consumes the request at startup and makes no second automatic update
+attempt. No password, account key or pending connection file is written. If handoff or startup checks
+fail, join again manually. Headless requests do not restart the GUI.
 
-## Validation — 2026-10-23
+## Checking the interface
+
+Run `FetcherLauncher.exe --smoke-test-ui --install-root <isolated-folder> --log-file <result.json>`.
+The WebView2 checks include DOM mutation counts, sorting, focus, failed polls, approval, cancellation,
+restart dispatch, protocol warnings and both ways to leave rocket mode. The native tests use a
+recording game process and controlled release metadata. Process-to-process restart and live server
+acceptance are separate integration checks.
+
+## Historical validation — 2026-10-23
 
 - All five native suites pass. New checks cover read-only startup discovery/release checks,
   offline retry and launch behavior, unchanged runtime, executable/UI-only differences, verified

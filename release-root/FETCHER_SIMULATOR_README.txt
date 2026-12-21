@@ -10,10 +10,10 @@ Download the complete client ZIP (includes FetcherLauncher.exe):
 
 1. Extract it to a folder such as C:\Games\FetcherSimulator.
 2. Open FetcherLauncher.exe.
-3. Under Mods, select your owned Morrowind Data Files folder and click Save folder.
-4. Select Fetcher Vanilla or Fetcher Simulator in the server browser.
-5. Enter your server account name and click Play. Required mods and load order are prepared automatically.
-6. Follow any UMO/Nexus sign-in prompts. Free accounts may need Slow download approval.
+3. Find a compatible server and select View Mods. Review the required downloads.
+4. Choose Download and Set Up and select your owned Morrowind Data Files when prompted.
+5. Follow any Nexus sign-in prompts. Free accounts may need Slow download approval.
+6. Use the gear to save an account and character for that server, or select Join for in-game login.
 
 Morrowind with Tribunal and Bloodmoon is required. The Setup wizard is optional.
 FetcherSetup.exe is an alternative downloader for the same client and tools.
@@ -21,9 +21,10 @@ FetcherSetup.exe is an alternative downloader for the same client and tools.
 Updating an existing install
 ----------------------------
 
-Close the game and choose Updates > Install updates in FetcherLauncher.exe.
-Launcher/tools updates switch older Vehicles/Studio installations to the
-Fetcher-Simulator-Experimental client release before checking the client.
+Close the game. In FetcherLauncher.exe, choose Join or Update beside the server.
+Direct Connect also checks for a client update. Review and approve any required downloads.
+After a successful update, the launcher continues the connection. Cancel to stay in the launcher.
+Older launchers with an Updates page can use Install updates to upgrade.
 Settings, accounts and character files are preserved.
 
 Update-Fetcher-Simulator.bat remains available as a legacy fallback.
