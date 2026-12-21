@@ -266,7 +266,7 @@
         text-align: left;
         background: transparent;
         border-color: transparent;
-        padding: 13px 12px;
+        padding: 13px 8px;
         box-shadow: none;
         font-weight: 600;
       }
@@ -369,7 +369,7 @@
       th[aria-sort="ascending"] .sort-arrow::after { content: "↑"; }
       th[aria-sort="descending"] .sort-arrow::after { content: "↓"; }
       td {
-        padding: 13px 12px;
+        padding: 13px 8px;
         border-bottom: 1px solid var(--line);
       }
       #serverRows tr:hover {
@@ -384,6 +384,8 @@
       .server-name {
         font-weight: 600;
       }
+      .protocol-warning { color: var(--gold); font-size: 12px; margin-top: 4px; }
+      .protocol-warning:empty { display: none; }
       .server-address {
         font-size: 11px;
         color: var(--muted);
@@ -930,6 +932,31 @@ Fetcher native launcher ready.
         }
         return serverSortDirection * order || a.name.localeCompare(b.name) || addressFor(a).localeCompare(addressFor(b));
       }
+      let sendCommand = (request) => window.fetcherCommand(request);
+      let polling = false, manualRefresh = false;
+      function canPoll() {
+        return !busy && state && page === "servers" && !document.body.classList.contains("rocket-view") &&
+          !document.querySelector("dialog[open]");
+      }
+      async function refreshServers(manual = false) {
+        if (!canPoll()) return;
+        manualRefresh ||= manual;
+        if (polling) return;
+        polling = true;
+        try {
+          if ((await sendCommand({ op: "pollServers" })).started) return;
+        } catch { /* Same behavior as a failed registry request. */ }
+        receiveList();
+      }
+      function receiveList(servers) {
+        const manual = manualRefresh;
+        polling = manualRefresh = false;
+        if (!canPoll()) return;
+        if (Array.isArray(servers)) {
+          state.servers = servers;
+          serverRows();
+        } else if (manual) notice("Could not refresh servers. The last list is still shown.");
+      }
       async function action(op, values = {}) {
         if (busy) return;
         notice("");
@@ -938,7 +965,7 @@ Fetcher native launcher ready.
         busy = true;
         render();
         try {
-          const r = await window.fetcherCommand({ op, ...values });
+          const r = await sendCommand({ op, ...values });
           if (!r.started) {
             busy = false;
             installingServer = null;
@@ -954,85 +981,108 @@ Fetcher native launcher ready.
           render();
         }
       }
+      function createServerRow(address) {
+        const row = element("tr");
+        row.dataset.address = address;
+        for (let i = 0; i < 9; ++i) row.insertCell();
+        const star = button("", () => action("favorite", endpointFor(row.server)));
+        const title = element("div");
+        title.className = "server-name";
+        const subtitle = element("div", address);
+        subtitle.className = "server-address";
+        const reason = element("div");
+        reason.className = "protocol-warning";
+        const gear = button("⚙", () => editIdentity(row.server));
+        gear.className = "server-gear";
+        const control = button("", () => {
+          const server = row.server;
+          const mode = server.action || "join";
+          if (mode === "join") withGameFolder(() => checkBeforeJoin("joinServer", endpointFor(server)));
+          else reviewServer(server, mode);
+        });
+        control.className = "primary";
+        const progress = element("progress");
+        row.cells[0].append(star);
+        row.cells[1].append(title, subtitle, reason);
+        row.cells[7].append(gear);
+        row.cells[8].className = "server-action";
+        row.cells[8].append(control, progress);
+        row.parts = { star, title, reason, gear, control, progress };
+        return row;
+      }
+      function updateServerRow(row, server, favorite) {
+        row.server = server;
+        const { star, title, reason, gear, control, progress } = row.parts;
+        const text = (node, value) => {
+          if (node.textContent !== value) node.textContent = value;
+        };
+        const label = (node, value) => {
+          if (node.getAttribute("aria-label") !== value) node.setAttribute("aria-label", value);
+        };
+        text(star, favorite ? "★" : "☆");
+        text(title, server.name);
+        text(reason, server.incompatible || "");
+        text(row.cells[2], server.currentPlayers + " / " + server.maxPlayers);
+        text(row.cells[3], hasPing(server) ? server.pingMs + " ms (" + (server.pingMethod || "ICMP") + ")" : "—");
+        text(row.cells[4], server.gameMode || "");
+        text(row.cells[5], server.country || "—");
+        text(row.cells[6], accessLabel(server));
+        label(gear, "Account settings for " + server.name);
+        label(progress, "Installing mods for " + server.name);
+        const installing = busy && installingServer === row.dataset.address;
+        if (progress.hidden === installing) progress.hidden = !installing;
+        if (control.hidden !== installing) control.hidden = installing;
+        const view = server.action === "install";
+        text(control, view ? "View Mods" : server.incompatible ? "Incompatible" :
+          server.action === "update" ? "Update" : "Join");
+        for (const node of [star, gear, control]) {
+          const disabled = busy || (node === control && !view && !!server.incompatible);
+          if (node.disabled !== disabled) node.disabled = disabled;
+        }
+      }
       function serverRows() {
         const body = $("serverRows");
-        body.replaceChildren();
+        const wrapper = body.closest(".tablewrap");
+        const main = body.closest("main");
+        const top = wrapper.scrollTop, left = wrapper.scrollLeft, mainTop = main.scrollTop;
+        const focus = document.activeElement;
+        const previous = new Map([...body.rows].map(row => [row.dataset.address, row]));
         const query = $("filter").value.toLowerCase();
-        let count = 0;
-        const servers = [...(state?.servers || [])];
-        servers.sort(compareServers);
+        const favorites = new Set(state.favorites);
+        const ordered = [];
+        for (const server of [...state.servers].sort(compareServers)) {
+          const address = addressFor(server);
+          const favorite = favorites.has(address);
+          if ($("favoritesOnly").checked && !favorite) continue;
+          if (!(server.name + " " + server.gameMode + " " + address).toLowerCase().includes(query)) continue;
+          const row = previous.get(address) || createServerRow(address);
+          previous.delete(address);
+          updateServerRow(row, server, favorite);
+          ordered.push(row);
+        }
+        for (const row of previous.values()) row.remove();
+        for (const [index, row] of ordered.entries()) {
+          const current = body.rows[index] || null;
+          if (row === current) continue;
+          if (body.moveBefore && row.isConnected) body.moveBefore(row, current);
+          else body.insertBefore(row, current);
+        }
         for (const button of serverSortButtons) {
           const header = button.parentElement;
-          if (button.dataset.serverSort === serverSortColumn)
-            header.setAttribute("aria-sort", serverSortDirection === 1 ? "ascending" : "descending");
-          else
-            header.removeAttribute("aria-sort");
+          const direction = serverSortDirection === 1 ? "ascending" : "descending";
+          if (button.dataset.serverSort === serverSortColumn) {
+            if (header.getAttribute("aria-sort") !== direction) header.setAttribute("aria-sort", direction);
+          } else if (header.hasAttribute("aria-sort")) header.removeAttribute("aria-sort");
         }
-        for (const s of servers) {
-          const address = addressFor(s);
-          const favorite = (state.favorites || []).includes(address);
-          if ($("favoritesOnly").checked && !favorite) continue;
-          if (
-            !(s.name + " " + s.gameMode + " " + address)
-              .toLowerCase()
-              .includes(query)
-          )
-            continue;
-          count++;
-          const row = element("tr");
-          row.dataset.address = address;
-          const star = element("td");
-          star.append(
-            button(favorite ? "★" : "☆", () => action("favorite", endpointFor(s))),
-          );
-          row.append(star);
-          const name = element("td");
-          const title = element("div", s.name);
-          title.className = "server-name";
-          const subtitle = element("div", address);
-          subtitle.className = "server-address";
-          name.append(title, subtitle);
-          row.append(name);
-          for (const t of [
-            s.currentPlayers + " / " + s.maxPlayers,
-            hasPing(s) ? `${s.pingMs} ms (${s.pingMethod || "ICMP"})` : "—",
-            s.gameMode,
-            s.country || "—",
-            accessLabel(s),
-          ])
-            row.append(element("td", t));
-          const settings = element("td");
-          const gear = button("⚙", () => editIdentity(s));
-          gear.className = "server-gear";
-          gear.setAttribute("aria-label", `Account settings for ${s.name}`);
-          settings.append(gear);
-          row.append(settings);
-          const controls = element("td");
-          controls.className = "server-action";
-          if (installingServer === address && busy) {
-            const progress = element("progress");
-            progress.setAttribute("aria-label", `Installing mods for ${s.name}`);
-            controls.append(progress);
-          } else {
-            const mode = s.action || "join";
-            const control = button(
-              mode === "install" ? "View Mods" : mode === "update" ? "Update" : "Join",
-              () => {
-                if (mode === "join") withGameFolder(() => checkBeforeJoin("joinServer", endpointFor(s)));
-                else reviewServer(s, mode);
-              },
-            );
-            control.className = "primary";
-            controls.append(control);
-          }
-          row.append(controls);
-          row.querySelectorAll("button").forEach((b) => (b.disabled = busy));
-          body.append(row);
-        }
-        $("serverEmpty").hidden = count !== 0;
-        $("serverEmpty").textContent = state?.servers?.length
-          ? "No servers match your filter."
-          : "No public servers loaded. Refresh or use a direct connection.";
+        const empty = $("serverEmpty");
+        const message = state.servers.length ? "No servers match your filter." :
+          "No public servers loaded. Refresh or use a direct connection.";
+        if (empty.hidden !== !!ordered.length) empty.hidden = !!ordered.length;
+        if (empty.textContent !== message) empty.textContent = message;
+        if (focus !== document.activeElement && body.contains(focus)) focus.focus({ preventScroll: true });
+        if (wrapper.scrollTop !== top) wrapper.scrollTop = top;
+        if (wrapper.scrollLeft !== left) wrapper.scrollLeft = left;
+        if (main.scrollTop !== mainTop) main.scrollTop = mainTop;
       }
       function formatBytes(value) {
         if (typeof value !== "number" || !Number.isFinite(value)) return "unknown";
@@ -1115,6 +1165,10 @@ Fetcher native launcher ready.
       }
       let restartJoin;
       window.fetcherReceive = (event) => {
+        if (event.type === "server-list") {
+          receiveList(event.servers);
+          return;
+        }
         if (event.type === "update-progress") {
           updateProgress = event;
           renderCancellation();
@@ -1215,7 +1269,7 @@ Fetcher native launcher ready.
       $("closeTheme").onclick = () => $("themeDialog").close();
       document.querySelectorAll("[data-theme-option]").forEach((b) =>
         b.onclick = () => action("theme", { id: b.dataset.themeOption }));
-      $("refresh").onclick = () => action("refreshServers");
+      $("refresh").onclick = () => refreshServers(true);
       for (const button of serverSortButtons) {
         button.onclick = () => {
           const column = button.dataset.serverSort;
@@ -1547,6 +1601,97 @@ Fetcher native launcher ready.
           showPage("servers");
           serverSortColumn = "name";
           serverSortDirection = 1;
+          const requests = [];
+          sendCommand = async request => { requests.push(request); return { started: true }; };
+          state = { ...state, setup: { ...state.setup, gameDataReady: true }, servers: [fixtureServer, otherServer] };
+          render();
+          notice("Existing notice");
+          const oldLog = $("log").textContent;
+          firstRow.parts.gear.focus();
+          const observer = new MutationObserver(() => {});
+          observer.observe($("serverRows"), { subtree: true, attributes: true, childList: true, characterData: true });
+          const pollResult = servers => window.fetcherReceive({ type: "server-list", servers });
+          const firstGear = firstRow.parts.gear;
+          await refreshServers();
+          await refreshServers();
+          const singlePoll = requests.length === 1 && requests[0].op === "pollServers" && !busy &&
+            !$("createServer").disabled && !$("refresh").disabled;
+          pollResult(state.servers.map(server => ({ ...server })));
+          const unchanged = observer.takeRecords().length === 0 && document.activeElement === firstGear;
+          pollResult([{ ...fixtureServer, currentPlayers: 2, pingMs: 55 }, otherServer]);
+          const edits = observer.takeRecords();
+          const incremental = edits.length === 2 && edits.every(e => [firstRow.cells[2], firstRow.cells[3]].includes(e.target)) &&
+            firstRow.cells[2].textContent === "2 / 4" && firstRow.cells[3].textContent.includes("55 ms");
+          observer.disconnect();
+          pollResult();
+          const offline = state.servers[0].currentPlayers === 2 && firstRow.isConnected;
+          sortPlayers.click();
+          pollResult([{ ...fixtureServer, currentPlayers: 4 }, otherServer, fasterServer]);
+          const moved = firstRow === $("serverRows").rows[0] && document.activeElement === firstGear;
+          sortPing.click();
+          pollResult([{ ...fixtureServer, pingMs: 1 }, fasterServer]);
+          const listChanges = firstRow === $("serverRows").rows[0] && firstRow.cells[2].textContent === "0 / 4" &&
+            !secondRow.isConnected && $("serverRows").rows.length === 2 && firstRow.parts.gear === firstGear;
+          pollResult([{ ...fixtureServer, incompatible: "Server 25, official client 27" }, otherServer]);
+          const blocked = firstRow.parts.control.disabled && firstRow.textContent.includes("official client 27") &&
+            $("serverRows").rows[1].parts.control.textContent === "View Mods";
+          $("rocketView").click();
+          await refreshServers();
+          pollResult([]);
+          document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape" }));
+          const escapeRestores = !document.body.classList.contains("rocket-view") && firstRow.isConnected;
+          $("gameDialog").showModal();
+          await refreshServers();
+          pollResult([]);
+          $("gameDialog").close();
+          const silent = requests.length === 1 && firstRow.isConnected &&
+            $("notice").textContent === "Existing notice" && $("log").textContent === oldLog;
+          $("refresh").click();
+          pollResult([fixtureServer]);
+          const manual = requests.length === 2 && requests.at(-1).op === "pollServers" && firstRow.isConnected;
+          const complete = (action, ok = true, changes = {}) => window.fetcherReceive({
+            type: "action-complete", action, ok, state: { ...state, ...changes }, error: "Fixture failure",
+          });
+          firstRow.parts.control.click();
+          const preflight = requests.at(-1).op === "clientDetails";
+          complete("clientDetails", true, { engineUpdates: [] });
+          const currentJoin = requests.at(-1).op === "joinServer" && requests.at(-1).port === fixtureServer.port;
+          complete("joinServer");
+          const review = () => complete("clientDetails", true, { engineUpdates: [{ id: "client" }] });
+          firstRow.parts.control.click();
+          review();
+          const cancelCount = requests.length;
+          document.querySelector('[data-close="requirementsDialog"]').click();
+          const cancelled = requests.length === cancelCount && !$("requirementsDialog").open && !resumeJoin;
+          firstRow.parts.control.click();
+          review();
+          $("installRequirements").click();
+          const approval = requests.at(-1).op === "updateEngine" && requests.at(-1).resume.op === "joinServer";
+          complete("updateEngine", true, { engineUpdates: [] });
+          const resumed = requests.at(-1).op === "joinServer" && !resumeJoin;
+          complete("joinServer");
+          $("host").value = "127.0.0.1";
+          $("port").value = 25567;
+          $("manualLogin").checked = true;
+          $("connect").click();
+          const directCheck = requests.at(-1).op === "clientDetails";
+          review();
+          $("installRequirements").click();
+          const failedCount = requests.length;
+          complete("updateEngine", false);
+          const failedSafe = !resumeJoin && requests.length === failedCount;
+          $("connect").click();
+          review();
+          $("installRequirements").click();
+          restartJoin = requests.at(-1).resume;
+          resumeJoin = null;
+          complete("startup", true, { engineUpdates: [], engineUpdatesChecked: true });
+          const direct = requests.at(-1);
+          complete("joinDirect");
+          const joinCount = requests.length;
+          complete("startup");
+          const singleResume = !restartJoin && requests.length === joinCount && direct.op === "joinDirect" &&
+            direct.promptForLogin && direct.host === "127.0.0.1" && direct.port === 25567;
           state = originalState;
           render();
           const checks = {
@@ -1560,7 +1705,15 @@ Fetcher native launcher ready.
             serverDialogs: !!$("requirementsDialog") && !!$("identityDialog") && !!$("gameDialog"),
             serverActions: showsRequiredMods && showsUpdate && showsJoin && showsDownload,
             hoverOnly,
-            rocketView: hidesInterface && restoresInterface,
+            rocketView: hidesInterface && restoresInterface && escapeRestores,
+            backgroundPolling: singlePoll && silent && manual && offline,
+            incrementalRows: unchanged && incremental,
+            liveSortingAndFocus: moved && listChanges,
+            incompatibleProtocol: blocked,
+            joinPreflight: preflight && currentJoin,
+            joinApproval: approval && resumed,
+            cancellation: cancelled && failedSafe,
+            directRestartResume: directCheck && singleResume,
             updateStatus: showsUpdateRequired && showsUpdateCheck && showsDownloadProgress &&
               showsInstallProgress && showsUpToDate,
             cancellablePreview: showsPreviewCancel && cancelledPreviewStaysClosed,
@@ -1579,9 +1732,7 @@ Fetcher native launcher ready.
           });
         } else {
           await action("startup");
-          setInterval(() => {
-            if (!busy && !document.body.classList.contains("rocket-view") && !document.querySelector("dialog[open]") && page === "servers") action("refreshServers");
-          }, 30000);
+          setInterval(refreshServers, 30000);
         }
       } catch (e) {
         notice("Native launcher bridge unavailable: " + e);

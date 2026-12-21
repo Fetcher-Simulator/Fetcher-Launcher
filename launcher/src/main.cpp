@@ -614,6 +614,7 @@ class LauncherApp {
     }
     ~LauncherApp() {
         Close();
+        if (mPoll.joinable()) mPoll.join();
         if (mWorker.joinable())
             mWorker.join();
     }
@@ -636,10 +637,12 @@ class LauncherApp {
             fetcher::cancelUmo();
             return "{\"accepted\":true}";
         }
+        if (request.value("op", "") == "pollServers") return PollServers();
         if (mBusy.exchange(true))
             return R"({"started":false,"error":"Wait for the current operation to finish."})";
         if (mWorker.joinable())
             mWorker.join();
+        ++mGeneration;
         fetcher::resetUmoCancellation();
         mWorker = std::thread([this, request] {
             bool ok = true;
@@ -699,6 +702,30 @@ class LauncherApp {
     void Close() { mClosing = true; fetcher::cancelUmo(); }
 
   private:
+    // Only fetch and probe on the independent worker. Commit the result on the
+    // bridge thread if no foreground command has started since this request.
+    std::string PollServers() {
+        if (mBusy || mPolling) return R"({"started":false})";
+        if (mPoll.joinable()) mPoll.join();
+        mPolling = true;
+        mPoll = std::thread([this, generation = mGeneration] {
+            fetcher::Json list;
+            try { list = fetcher::Backend::fetchServers(); }
+            catch (const std::exception &) { /* A failed poll leaves the last list intact. */ }
+            if (mClosing) return;
+            mWindow.dispatch([this, generation, list = std::move(list)]() mutable {
+                if (mClosing) return;
+                mPolling = false;
+                fetcher::Json result = {{"type", "server-list"}};
+                if (generation == mGeneration && !mBusy && list.is_array()) {
+                    try { result["servers"] = mBackend.applyServerList(std::move(list)); }
+                    catch (const std::exception &) { /* Retain the prior list on storage errors. */ }
+                }
+                mWindow.eval("window.fetcherReceive && window.fetcherReceive(" + result.dump() + ");");
+            });
+        });
+        return R"({"started":true})";
+    }
     void PostEvent(const std::string &event) {
         if (mClosing)
             return;
@@ -714,7 +741,9 @@ class LauncherApp {
     fetcher::Json mLoadedRuntime;
     fetcher::Backend mBackend;
     std::atomic<bool> mBusy{false}, mClosing{false}, mUmoActive{false};
-    std::thread mWorker;
+    std::thread mWorker, mPoll;
+    bool mPolling = false;
+    std::uint64_t mGeneration = 0;
     std::mutex mSnapshotMutex;
     std::string mSnapshot;
 };
