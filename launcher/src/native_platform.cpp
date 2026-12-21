@@ -82,10 +82,26 @@ std::wstring publicHost(const std::wstring &host) {
     require(!pinned.empty(), "Download host has no usable public address.");
     return pinned;
 }
+Json responseSize(HINTERNET request) {
+    wchar_t length[32]{};
+    DWORD bytes = sizeof(length);
+    if (WinHttpQueryHeaders(request, WINHTTP_QUERY_CONTENT_LENGTH, nullptr, length, &bytes, nullptr)) {
+        std::wstring value(length);
+        if (!value.empty() && value.find_first_not_of(L"0123456789") == std::wstring::npos) {
+            try {
+                return std::stoull(value);
+            } catch (const std::out_of_range &) {
+                return nullptr;
+            }
+        }
+    }
+    return nullptr;
+}
 template <class Sink>
 void request(std::string url, std::uint64_t limit, Sink sink,
              const std::wstring &headers = L"Accept: application/json\r\n",
-             bool allowRedirects = true) {
+             bool allowRedirects = true, Json *downloadSize = nullptr,
+             const Progress &progress = {}, std::uint64_t expectedBytes = 0) {
     for (int redirect = 0; redirect <= 5; ++redirect) {
         const auto u = wide(url);
         URL_COMPONENTS c{};
@@ -112,7 +128,7 @@ void request(std::string url, std::uint64_t limit, Sink sink,
                 "Could not set HTTP timeouts.");
         Internet connection(WinHttpConnect(session.h, host.c_str(), c.nPort, 0));
         Internet req(
-            WinHttpOpenRequest(connection.h, L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER,
+            WinHttpOpenRequest(connection.h, downloadSize ? L"HEAD" : L"GET", path.c_str(), nullptr, WINHTTP_NO_REFERER,
                                WINHTTP_DEFAULT_ACCEPT_TYPES,
                                c.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0));
         require(WinHttpSetOption(req.h, WINHTTP_OPTION_RESOLUTION_HOSTNAME, pinned.data(),
@@ -160,6 +176,16 @@ void request(std::string url, std::uint64_t limit, Sink sink,
         if (status != 200)
             throw std::runtime_error("HTTP " + std::to_string(status) + " fetching " +
                                      displayUrl(url));
+        if (downloadSize) {
+            *downloadSize = responseSize(req.h);
+            return;
+        }
+        if (progress) {
+            const auto size = responseSize(req.h);
+            if (!size.is_null())
+                expectedBytes = size.get<std::uint64_t>();
+            progress(0, expectedBytes);
+        }
         std::array<char, 65536> data{};
         std::uint64_t total = 0;
         DWORD got = 0;
@@ -168,8 +194,11 @@ void request(std::string url, std::uint64_t limit, Sink sink,
                     "Download interrupted.");
             total += got;
             require(total <= limit, "Download exceeds the supported size limit.");
-            if (got)
+            if (got) {
                 sink(data.data(), got);
+                if (progress)
+                    progress(total, expectedBytes);
+            }
         } while (got);
         return;
     }
@@ -435,6 +464,11 @@ std::string httpGet(const std::string &url, std::uint64_t limit, bool allowRedir
             L"Accept: application/json\r\n", allowRedirects);
     return text;
 }
+Json httpDownloadSize(const std::string &url) {
+    Json size;
+    request(url, 0, [](const char *, DWORD) {}, L"Accept: */*\r\n", true, &size);
+    return size;
+}
 Json diskSpace(const fs::path &path) {
     auto existing = fs::absolute(ordinaryPath(path)).lexically_normal();
     while (!fs::exists(existing) && existing.has_parent_path() && existing != existing.parent_path())
@@ -454,7 +488,8 @@ void requireFreeSpace(const fs::path &path, std::uint64_t bytes) {
         throw std::runtime_error("Not enough free disk space on " + info.at("volume").get<std::string>() +
                                 ". Free space or clean unused cache, then retry. Your active configuration is unchanged.");
 }
-void download(const std::string &url, const fs::path &p, const std::string &hash, const Log &log) {
+void download(const std::string &url, const fs::path &p, const std::string &hash,
+              const Log &log, const Progress &progress, std::uint64_t expectedBytes) {
     require(std::regex_match(hash, std::regex("[0-9a-f]{64}")),
             "Missing or invalid SHA-256 digest.");
     noLinks(p);
@@ -477,7 +512,7 @@ void download(const std::string &url, const fs::path &p, const std::string &hash
             untilCheck = untilCheck > n ? untilCheck - n : 0;
             out.write(b, n);
             require(bool(out), "Download write failed.");
-        });
+        }, L"Accept: application/json\r\n", true, nullptr, progress, expectedBytes);
     }
     if (sha256(temp) != hash) {
         fs::remove(temp);

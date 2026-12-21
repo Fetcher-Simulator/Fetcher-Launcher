@@ -1,4 +1,5 @@
 #pragma once
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <nlohmann/json.hpp>
@@ -8,6 +9,7 @@ namespace fetcher {
 namespace fs = std::filesystem;
 using Json = nlohmann::json;
 using Log = std::function<void(const std::string &)>;
+using Progress = std::function<void(std::uint64_t completed, std::uint64_t total)>;
 std::wstring wide(const std::string &value);
 std::string utf8(const std::wstring &value);
 fs::path longPath(const fs::path &path);
@@ -30,9 +32,10 @@ std::string protectSecret(const std::string &text);
 std::string unprotectSecret(const std::string &text);
 std::string httpGet(const std::string &url, std::uint64_t limit = 8 * 1024 * 1024,
                     bool allowRedirects = true);
+Json httpDownloadSize(const std::string &url);
 std::string nexusGet(const std::string &path, const std::string &key);
 void download(const std::string &url, const fs::path &path, const std::string &hash,
-              const Log &log);
+              const Log &log, const Progress &progress = {}, std::uint64_t expectedBytes = 0);
 std::string detectArchiveFormat(const fs::path &archive);
 std::vector<std::string> extractArchive(const fs::path &archive, const fs::path &stage,
                                         const std::string &format = "auto");

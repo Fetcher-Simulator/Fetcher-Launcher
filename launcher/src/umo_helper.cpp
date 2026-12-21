@@ -124,7 +124,7 @@ bool installed(const fs::path &root) {
            fs::is_regular_file(tool / "upstream" / "umo" / "python.exe");
 }
 void verifyTool(const fs::path &root) {
-    need(installed(root), "Install the UMO helper in Mods before connecting Nexus.");
+    need(installed(root), "Install the UMO helper before connecting Nexus.");
     auto tool = toolPath(root);
     noLinks(tool);
     auto receipt = readJson(tool / "receipt.json", 4 * 1024 * 1024);
@@ -176,7 +176,8 @@ std::vector<wchar_t> environment(const fs::path &state) {
     block.push_back(0);
     return block;
 }
-Json runAdapter(const fs::path &root, const std::string &operation, const fs::path &request = {}) {
+Json runAdapter(const fs::path &root, const std::string &operation, const fs::path &request = {},
+                const UmoActivity &activity = {}) {
     verifyTool(root);
     auto state = statePath(root), tool = toolPath(root);
     noLinks(state / "result.json");
@@ -210,7 +211,11 @@ Json runAdapter(const fs::path &root, const std::string &operation, const fs::pa
     }
     need(ResumeThread(thread.h) != DWORD(-1), "Cannot resume the UMO helper.");
     HANDLE handles[] = {process.h, cancelEvent().h};
+    if (activity)
+        activity(true);
     auto waited = WaitForMultipleObjects(2, handles, FALSE, 20 * 60 * 1000);
+    if (activity)
+        activity(false);
     if (waited == WAIT_OBJECT_0 + 1)
         throw std::runtime_error(
             "UMO operation cancelled. You can retry or import the exact archive.");
@@ -227,7 +232,7 @@ Json runAdapter(const fs::path &root, const std::string &operation, const fs::pa
                 "Connect Nexus through UMO first (or reconnect your account).");
         if (error == "browser-links")
             throw std::runtime_error(
-                "Free Nexus downloads need the opt-in browser link handler in Mods, "
+                "Free Nexus downloads need the opt-in browser link handler under Nexus downloads, "
                 "or download/import the exact file manually.");
         if (error == "hash")
             throw std::runtime_error("UMO archive does not match the server's pinned SHA-256.");
@@ -307,11 +312,11 @@ void installUmo(const fs::path &root, const Log &log) {
         throw;
     }
 }
-void connectUmo(const fs::path &root, const Log &log) {
+void connectUmo(const fs::path &root, const Log &log, const UmoActivity &activity) {
     if (log)
         log("Opening UMO sign-in. Authorise UMO in the Nexus browser page; its console can be "
             "closed to cancel.\n");
-    runAdapter(root, "connect");
+    runAdapter(root, "connect", {}, activity);
 }
 void cancelUmo() { SetEvent(cancelEvent().h); }
 void resetUmoCancellation() { ResetEvent(cancelEvent().h); }
@@ -323,7 +328,7 @@ void forgetUmo(const fs::path &root) {
     }
 }
 void downloadUmo(const fs::path &root, const Json &nexus, const std::string &hash,
-                 const fs::path &destination, const Log &log) {
+                 const fs::path &destination, const Log &log, const UmoActivity &activity) {
     need(std::regex_match(hash, std::regex("[0-9a-f]{64}")), "Invalid Nexus archive hash.");
     auto request = nexus;
     request["sha256"] = hash;
@@ -337,7 +342,7 @@ void downloadUmo(const fs::path &root, const Json &nexus, const std::string &has
         log("UMO is fetching the pinned Nexus archive. Free accounts approve each browser "
             "download.\n");
     try {
-        runAdapter(root, "download", file);
+        runAdapter(root, "download", file, activity);
     } catch (...) {
         fs::remove(state / "pending.json");
         throw;

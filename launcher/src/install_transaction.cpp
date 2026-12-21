@@ -191,7 +191,7 @@ void restoreInstallBackup(const fs::path &root, const std::string &id) {
     restore(root, backup);
 }
 void installTransaction(const fs::path &root, const fs::path &stage, const Json &policy,
-                        bool tools) {
+                        bool tools, const Progress &progress, bool preserveChannel) {
     InstallLock lock(root);
     assertGameStopped(root);
     recoverInstallTransactions(root);
@@ -232,6 +232,11 @@ void installTransaction(const fs::path &root, const fs::path &stage, const Json 
             }
         }
     }
+    if (tools && preserveChannel && fs::is_regular_file(root / "fetcher-update-channel.json")) {
+        records.erase(std::remove_if(records.begin(), records.end(), [](const Json &record) {
+            return lower(record.at("path")) == "fetcher-update-channel.json";
+        }), records.end());
+    }
     records.push_back({{"path", manifest}, {"sha256", sha256(stage / manifest)}});
     need(records.size() <= 100000, "Update transaction contains too many files.");
     auto stamp = std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
@@ -241,6 +246,9 @@ void installTransaction(const fs::path &root, const fs::path &stage, const Json 
                  {"kind", tools ? "tools" : "client"},
                  {"policy", policy},
                  {"files", Json::array()}};
+    const auto totalSteps = records.size() * 2 + 1;
+    if (progress)
+        progress(0, totalSteps);
     for (const auto &record : records) {
         auto name = record.at("path").get<std::string>();
         auto rel = safeRelative(name);
@@ -251,6 +259,8 @@ void installTransaction(const fs::path &root, const fs::path &stage, const Json 
         }
         plan["files"].push_back(
             {{"path", name}, {"before", before}, {"after", record.at("sha256")}});
+        if (progress)
+            progress(plan["files"].size(), totalSteps);
     }
     auto encodedPlan = plan.dump(2);
     need(encodedPlan.size() <= 8 * 1024 * 1024,
@@ -270,11 +280,15 @@ void installTransaction(const fs::path &root, const fs::path &stage, const Json 
             ++index;
             if (crashAfter > 0 && index == static_cast<std::size_t>(crashAfter))
                 TerminateProcess(GetCurrentProcess(), 87);
+            if (progress)
+                progress(records.size() + index, totalSteps);
         }
         writeAtomic(backup / "complete.json", "{\"complete\":true}");
     } catch (...) {
         restore(root, backup);
         throw;
     }
+    if (progress)
+        progress(totalSteps, totalSteps);
 }
 }
