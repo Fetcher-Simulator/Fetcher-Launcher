@@ -1,6 +1,7 @@
 #include "native_backend.hpp"
 #include "legacy_migration.hpp"
 #include "server_manifest.hpp"
+#include "server_export.hpp"
 #include "launcher_runtime.hpp"
 #include <archive.h>
 #include <archive_entry.h>
@@ -115,6 +116,40 @@ void startupTests(const fs::path &root) {
         check(std::string(e.what()).find("Install known available") != std::string::npos,
               "known available client updates still block stale launch");
     }
+}
+void serverExportTests(const fs::path &root) {
+    const auto dir = root / "server-export";
+    plugin(dir / "vanilla/Morrowind.esm");
+    writeAtomic(dir / "vanilla/Morrowind.bsa", "owned archive");
+    plugin(dir / "mods/Test.esp", {"Morrowind.esm"});
+    plugin(dir / "mods/Disabled.esp");
+    writeAtomic(dir / "mods/textures/test.dds", "old texture");
+    writeAtomic(dir / "override/textures/test.dds", "effective texture");
+    writeAtomic(dir / "mods/settings.cfg", "private settings");
+    writeAtomic(dir / "mods/scripts/tool.exe", "an executable");
+    const auto config = dir / "openmw.cfg";
+    writeAtomic(config, "data=vanilla\ndata=mods\ndata-local=override\ncontent=Morrowind.esm\n"
+                        "content=Test.esp\nfallback-archive=Morrowind.bsa\nfallback=Fonts_Font_0,magic_cards_regular\n");
+    const auto out = dir / "mods.zip";
+    auto archive = exportServerZip(config, out, {});
+    auto extracted = dir / "extracted";
+    extractZip(out, extracted);
+    check(read(extracted / "Data Files/textures/test.dds") == "effective texture" &&
+          fs::exists(extracted / "Data Files/Test.esp"), "ZIP exports effective mod files");
+    for (const auto *name : {"Morrowind.esm", "Morrowind.bsa", "Disabled.esp", "settings.cfg", "scripts/tool.exe"})
+        check(!fs::exists(extracted / "Data Files" / name), "ZIP omits game files, disabled plugins and private tools");
+    auto request = Json{{"method", "zip"}, {"folder", utf8(dir.wstring())}, {"config", utf8(config.wstring())},
+        {"id", "test"}, {"version", "1"}, {"name", "Test Server"}, {"host", "example.org"}, {"port", 25565},
+        {"url", "https://example.org/mods.zip"}};
+    exportServerProfile(request, archive, {});
+    const auto published = readJson(dir / "launcher-profile.json");
+    check(published.at("content") == Json::array({"Morrowind.esm", "Test.esp"}) &&
+          published.at("fallbacks").size() == 1 &&
+          published.at("packages").at(0).at("sha256") == sha256(out),
+          "Hosted profile pins ZIP, fallbacks and plugin order");
+    rejects([&] { exportServerZip(config, out, {}); }, "ZIP export does not overwrite an existing pack");
+    writeAtomic(config, "data=vanilla\ndata=mods\ncontent=Morrowind.esm\ncontent=Disabled.esp\n");
+    rejects([&] { exportServerProfile(request, archive, {}); }, "Changed load order requires a new ZIP");
 }
 void runtimeTests(const fs::path &root) {
     auto install = root / "runtime";
@@ -402,6 +437,7 @@ int main() {
         check(safeRelative("Data Files/meshes/keyboard.nif").filename() == L"keyboard.nif",
               "ordinary asset path");
         startupTests(root);
+        serverExportTests(root);
         runtimeTests(root);
         discoveryTests(root);
         archiveAndLayoutTests(root);

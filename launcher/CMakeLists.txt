@@ -50,7 +50,12 @@ string(REPLACE "\n" "\n)fetcherumo\"\nR\"fetcherumo(" UMO_LICENSE_SOURCE "${UMO_
 string(REPLACE "\n" "\n)fetcherumo\"\nR\"fetcherumo(" UMO_ADAPTER_SOURCE "${UMO_ADAPTER_SOURCE}")
 configure_file(src/umo_embedded.hpp.in "${CMAKE_CURRENT_BINARY_DIR}/generated/umo_embedded.hpp" @ONLY)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS umo/adapter.py umo/LICENSE)
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/../release-root/fetcher-canonical-fallbacks.cfg" FETCHER_CANONICAL_FALLBACKS)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "../release-root/fetcher-canonical-fallbacks.cfg")
+string(REPLACE "\n" "\n)fetchercfg\"\nR\"fetchercfg(" FETCHER_CANONICAL_FALLBACKS "${FETCHER_CANONICAL_FALLBACKS}")
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/generated/canonical_fallbacks.hpp" "#pragma once\ninline constexpr char canonicalFallbacks[] = R\"fetchercfg(${FETCHER_CANONICAL_FALLBACKS})fetchercfg\";\n")
 add_library(fetcher-native STATIC src/native_platform.cpp src/native_backend.cpp src/server_manifest.cpp src/archive_codec.cpp src/mod_layout.cpp src/fomod.cpp src/install_transaction.cpp src/compatibility_patch.cpp src/game_assets.cpp src/bootstrap.cpp src/umo_helper.cpp src/launcher_runtime.cpp src/storage_management.cpp src/server_ping.cpp src/legacy_migration.cpp)
+target_sources(fetcher-native PRIVATE src/server_export.cpp)
 target_include_directories(fetcher-native PUBLIC src)
 target_include_directories(fetcher-native PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated")
 target_compile_definitions(fetcher-native PUBLIC UNICODE _UNICODE NOMINMAX)
@@ -79,6 +84,8 @@ target_link_libraries(FetcherLauncher PRIVATE
     webview::core
     fetcher-native
     shell32
+    ole32
+    uuid
 )
 
 if(MSVC)

@@ -1,4 +1,6 @@
 #include "native_backend.hpp"
+#include "bootstrap.hpp"
+#include "canonical_fallbacks.hpp"
 #include "install_transaction.hpp"
 #include "server_manifest.hpp"
 #include "umo_helper.hpp"
@@ -347,6 +349,17 @@ void Backend::validateProfile(const Json &p) const {
                 need(path.filename() == path, "Groundcover/archive entries must be filenames.");
         }
     }
+    const auto fallbacks = p.value("fallbacks", Json::array());
+    need(fallbacks.is_array() && fallbacks.size() <= 4096, "Invalid profile fallbacks.");
+    for (const auto &fallback : fallbacks) {
+        const auto value = fallback.get<std::string>();
+        need(value.size() <= 4096 && value.find_first_of("\r\n\0", 0, 3) == std::string::npos &&
+                 value.find(',') != std::string::npos,
+             "Invalid OpenMW fallback in profile.");
+    }
+    const auto encoding = p.value("encoding", "win1252");
+    need(encoding == "win1252" || encoding == "win1250" || encoding == "win1251",
+         "Unsupported profile encoding.");
 }
 Json Backend::profile() const {
     for (const auto &p : mCatalog.at("profiles"))
@@ -817,8 +830,12 @@ fs::path Backend::prepare(bool fullHash) {
         out << "groundcover=" << name << "\n";
     for (const auto &name : order)
         out << "content=" << name << "\n";
-    out << "user-data=" << cfgString(config / "userdata") << "\nencoding=win1252\n";
-    if (fs::exists(mRoot / "fetcher-canonical-fallbacks.cfg")) {
+    out << "user-data=" << cfgString(config / "userdata") << "\nencoding=" << p.value("encoding", "win1252") << "\n";
+    if (p.contains("fallbacks")) {
+        out << "replace=fallback\n";
+        for (const auto &fallback : p.at("fallbacks"))
+            out << "fallback=" << fallback.get<std::string>() << "\n";
+    } else if (fs::exists(mRoot / "fetcher-canonical-fallbacks.cfg")) {
         for (const auto &s : lines(mRoot / "fetcher-canonical-fallbacks.cfg")) {
             if (s.empty())
                 continue;
@@ -826,10 +843,12 @@ fs::path Backend::prepare(bool fullHash) {
                  "Canonical fallbacks contain a non-fallback setting.");
             out << s << "\n";
         }
-    } else if (fs::exists(mRoot / "openmw.cfg"))
-        for (const auto &s : lines(mRoot / "openmw.cfg"))
-            if (s.rfind("fallback=", 0) == 0)
-                out << s << "\n";
+    } else {
+        // A standalone development build may not have the published tools package.
+        // Use the same canonical settings used to generate server authority.
+        out << "replace=fallback\n" << canonicalFallbacks << "\n";
+    }
+    ensureBaseConfiguration(mRoot);
     writeAtomic(config / "openmw.cfg", out.str());
     writeAtomic(config / "prepared.json",
                 Json{{"profile", p.at("id")},

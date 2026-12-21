@@ -73,6 +73,8 @@ that package and may not escape it. dataDirs replaces the need for a custom meta
 ordinary mod archives. Older Fetcher ZIPs can still declare dataDirs in openmw-client-package.json.
 Optional top-level groundcover and fallbackArchives arrays configure those separate OpenMW lists.
 Omitting fallbackArchives keeps Morrowind.bsa, Tribunal.bsa and Bloodmoon.bsa.
+Hosted ZIP exports can include `fallbacks` and `encoding` from the reference openmw.cfg.
+An explicit `fallbacks` array replaces inherited fallbacks for the generated profile.
 
 Optional per-package `downloadBytes` (0–4 GiB) and `expandedBytes` (0–8 GiB) are
 nonnegative integer size hints for Updates → Storage. They are advisory: hashes and actual

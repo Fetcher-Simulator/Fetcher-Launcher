@@ -25,6 +25,19 @@ Start with a working reference client. Record its required plugins in their exac
 the original archive for each mod, the selected optional folders/installer choices and any
 compatibility changes. Texture/sound replacements need downloads even if they have no plugin.
 
+### Hosted ZIP from the launcher
+
+Open **Servers → Create Server**, choose **Hosted ZIP**, and select the reference
+`openmw.cfg` and output folder. Keep distributable mods in separate data directories
+from the owned Morrowind files. The exporter preserves the effective mod files and
+the reference plugin order. It leaves the owned game files out of the archive.
+
+Upload the created ZIP to a public HTTPS host, paste its download URL, and select
+**Save Launcher Profile**. The profile pins that ZIP's SHA-256 and size. Move
+`launcher-profile.json` next to the dedicated server's `server.cfg` and publish it as
+described below. Build the dedicated server content authority from the same reference
+configuration. Choose **Existing UMO list** to supply an already prepared UMO JSON file.
+
 An installed `openmw.cfg` or server content fingerprint does not contain the Nexus download
 identities. There is no general single-player-modlist-to-UMO exporter in the launcher yet.
 Use an existing UMO JSON list if you have one; otherwise write the entries below by hand.

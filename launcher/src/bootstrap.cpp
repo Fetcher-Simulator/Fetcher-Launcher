@@ -5,6 +5,17 @@
 #include <regex>
 #include <set>
 namespace fetcher {
+void ensureBaseConfiguration(const fs::path &root) {
+    if (fs::exists(root / "openmw.cfg"))
+        return;
+    auto folder = utf8(ordinaryPath(root).generic_wstring());
+    if (folder.find_first_of("\"\r\n") != std::string::npos)
+        throw std::runtime_error("Invalid installation configuration path.");
+    fs::create_directories(root / "userdata");
+    writeAtomic(root / "openmw.cfg",
+                "# Fetcher first-install configuration anchor.\nresources=\"" + folder +
+                    "/resources\"\nuser-data=\"" + folder + "/userdata\"\n");
+}
 namespace {
 void need(bool ok, const std::string &message) {
     if (!ok)
@@ -134,16 +145,7 @@ Json bootstrapInstall(const fs::path &directory, const Log &log, const std::stri
     auto client = asset(clientUrl.empty() ? clientRelease(channel) : clientUrl,
                         channel.at("clientAssetName"));
     install(client, false);
-    // The engine needs a local/global anchor before following --config directories.
-    if (!fs::exists(root / "openmw.cfg")) {
-        auto folder = utf8(ordinaryPath(root).generic_wstring());
-        need(folder.find_first_of("\"\r\n") == std::string::npos,
-             "Invalid installation configuration path.");
-        fs::create_directories(root / "userdata");
-        writeAtomic(root / "openmw.cfg",
-                    "# Fetcher first-install configuration anchor.\nresources=\"" + folder +
-                        "/resources\"\nuser-data=\"" + folder + "/userdata\"\n");
-    }
+    ensureBaseConfiguration(root);
     if (log)
         log("Setup complete. Select your owned Morrowind Data Files and a server profile in the "
             "launcher.\n");

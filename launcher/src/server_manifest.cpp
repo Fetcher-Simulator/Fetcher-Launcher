@@ -188,7 +188,8 @@ Json normalizeDiscoveredManifest(const std::string &text, const std::string &dig
     auto raw = parseJson(text, 2 * 1024 * 1024);
     const std::set<std::string> allowed = {
         "schemaVersion", "id", "name", "version", "mode", "description", "host", "port",
-        "packages", "umoMods", "content", "requiredFiles", "groundcover", "fallbackArchives"};
+        "packages", "umoMods", "content", "requiredFiles", "groundcover", "fallbackArchives",
+        "fallbacks", "encoding"};
     need(raw.is_object(), "Server profile must be a JSON object.");
     for (auto it = raw.begin(); it != raw.end(); ++it)
         need(allowed.count(it.key()) != 0, "Unsupported advertised profile field: " + it.key());
