@@ -307,6 +307,7 @@ struct Options {
     std::string nexusFixture;
     std::string umoNxm;
     std::wstring restartReadyEvent;
+    std::wstring resumeConnection;
 };
 
 Options ParseOptions() {
@@ -349,6 +350,8 @@ Options ParseOptions() {
             options.noSelfUpdate = true;
         } else if (argument == L"--debug") {
             options.debug = true;
+        } else if (argument == L"--resume-connection" && index + 1 < argumentCount) {
+            options.resumeConnection = arguments[++index];
         } else if (argument == L"--restart-ready-event" && index + 1 < argumentCount) {
             std::wstring name = arguments[++index];
             if (name.size() < 128 && std::regex_match(name,
@@ -489,7 +492,39 @@ bool StartStagedLauncher(const Options &options, const fs::path &executablePath)
     return true;
 }
 
-void RestartLauncher(const fs::path &root, bool debug, bool noSelfUpdate) {
+// A restart carries only a validated endpoint, operation and login preference.
+// Identity and the managed profile are looked up again by endpoint after startup.
+fetcher::Json ConnectionIntent(const fetcher::Json &request) {
+    const auto op = request.at("op").get<std::string>();
+    if (op != "joinDirect" && op != "joinServer")
+        throw std::runtime_error("Invalid pending connection.");
+    const auto host = request.at("host").get<std::string>();
+    const auto port = request.at("port").get<int>();
+    fetcher::endpoint(host, port);
+    return {{"op", op}, {"host", host}, {"port", port},
+            {"promptForLogin", request.value("promptForLogin", false)}};
+}
+
+std::string ConfirmRestart(Options &options) {
+    auto eventName = std::move(options.restartReadyEvent);
+    options.restartReadyEvent.clear();
+    if (eventName.empty() || !options.staged) return "{}";
+    WinHandle ready(OpenEventW(EVENT_MODIFY_STATE, FALSE, eventName.c_str()));
+    if (!ready) return "{}";
+    WinHandle proceed(OpenEventW(SYNCHRONIZE, FALSE, (eventName + L"-continue").c_str()));
+    // Open both handles before signalling. A failed or timed-out parent never grants permission.
+    if (!SetEvent(ready.get()) || !proceed || options.resumeConnection.empty() ||
+        WaitForSingleObject(proceed.get(), 15000) != WAIT_OBJECT_0)
+        return "{}";
+    try {
+        return fetcher::Json{{"resume", ConnectionIntent(fetcher::Json::parse(
+            WideToUtf8(options.resumeConnection)))}}.dump();
+    } catch (const std::exception &) {
+        return "{}";
+    }
+}
+
+void RestartLauncher(const fs::path &root, bool debug, bool noSelfUpdate, const fetcher::Json &resume) {
     const auto suffix = std::to_wstring(GetCurrentProcessId()) + L"-" +
         std::to_wstring(std::chrono::high_resolution_clock::now().time_since_epoch().count());
     const auto eventName = L"Local\\FetcherLauncherRestart-" + suffix;
@@ -504,6 +539,14 @@ void RestartLauncher(const fs::path &root, bool debug, bool noSelfUpdate) {
     auto executable = stage / L"FetcherLauncher.exe";
     auto command = QuoteArgument(executable.wstring()) + L" --staged --install-root " +
                    QuoteArgument(root.wstring()) + L" --restart-ready-event " + QuoteArgument(eventName);
+    WinHandle proceed;
+    if (!resume.is_null()) {
+        if (!handshake) throw std::runtime_error("This launcher cannot resume automatically. Reopen it to join.");
+        proceed.reset(CreateEventW(nullptr, FALSE, FALSE, (eventName + L"-continue").c_str()));
+        if (!proceed || GetLastError() == ERROR_ALREADY_EXISTS)
+            throw std::runtime_error("Could not create a one-time connection handoff.");
+        command += L" --resume-connection " + QuoteArgument(fetcher::wide(ConnectionIntent(resume).dump()));
+    }
     if (debug) command += L" --debug";
     if (noSelfUpdate) command += L" --no-self-update";
     std::vector<wchar_t> buffer(command.begin(), command.end());
@@ -517,7 +560,8 @@ void RestartLauncher(const fs::path &root, bool debug, bool noSelfUpdate) {
     WinHandle process(child.hProcess), thread(child.hThread);
     if (handshake) {
         HANDLE handles[] = {ready.get(), process.get()};
-        if (WaitForMultipleObjects(2, handles, FALSE, 15000) == WAIT_OBJECT_0) return;
+        if (WaitForMultipleObjects(2, handles, FALSE, 15000) == WAIT_OBJECT_0 &&
+            (!proceed || SetEvent(proceed.get()))) return;
     } else {
         // Older rollback targets cannot acknowledge the new bridge; require their GUI message loop.
         DWORD code = 0;
@@ -617,12 +661,14 @@ class LauncherApp {
             }
             state["restartRequired"] = changed;
             const auto op = request.value("op", "");
-            if (ok && changed && (op == "update" || op == "updateEngine" || op == "installServer" ||
+            if (ok && !mClosing && changed && (op == "update" || op == "updateEngine" || op == "installServer" ||
                                   op == "repair" || op == "rollbackUpdate" ||
                                   op == "restartLauncher")) {
                 PostEvent(R"({"type":"restarting"})");
                 try {
-                    RestartLauncher(mRoot, mDebug, mNoSelfUpdate);
+                    const bool canResume = op == "updateEngine" || op == "installServer";
+                    RestartLauncher(mRoot, mDebug, mNoSelfUpdate,
+                                    canResume ? request.value("resume", fetcher::Json()) : fetcher::Json());
                     mWindow.dispatch([this] {
                         if (!mClosing) { mClosing = true; mWindow.terminate(); }
                     });
@@ -676,7 +722,7 @@ class LauncherApp {
 } // namespace
 
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
-    const Options options = ParseOptions();
+    Options options = ParseOptions();
     // Browser callbacks bypass the worker/update lock and never open another launcher window.
     if (!options.umoNxm.empty()) {
         const auto callbackResult = options.installRoot / "_fetcher_launcher" / "umo" / "callback-result.json";
@@ -759,8 +805,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
             if (!fs::is_regular_file(options.installRoot / L"FetcherLauncher.exe"))
                 throw std::runtime_error(
                     "Interrupted first installation was restored. Run the setup/bootstrap again.");
-            fetcher::launch(options.installRoot / L"FetcherLauncher.exe",
-                            {L"--install-root", options.installRoot.wstring()}, options.installRoot);
+            std::vector<std::wstring> args{L"--install-root", options.installRoot.wstring()};
+            if (options.noSelfUpdate) args.push_back(L"--no-self-update");
+            fetcher::launch(options.installRoot / L"FetcherLauncher.exe", args, options.installRoot);
             return 0;
         }
 
@@ -774,11 +821,7 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
 
         window.bind("fetcherGetStatus", [&app](const std::string &) { return app.GetStatusJson(); });
         window.bind("fetcherUiReady", [&options](const std::string &) {
-            if (!options.restartReadyEvent.empty()) {
-                WinHandle ready(OpenEventW(EVENT_MODIFY_STATE, FALSE, options.restartReadyEvent.c_str()));
-                if (ready) SetEvent(ready.get());
-            }
-            return "{}";
+            return ConfirmRestart(options);
         });
         window.bind("fetcherCommand", [&app](const std::string &request) { return app.Command(request); });
         window.bind("fetcherPickPath", [&window](const std::string &arguments) {

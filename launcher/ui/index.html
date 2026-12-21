@@ -928,7 +928,7 @@ Fetcher native launcher ready.
         } else {
           order = (a[serverSortColumn] || "").localeCompare(b[serverSortColumn] || "");
         }
-        return serverSortDirection * order || a.name.localeCompare(b.name);
+        return serverSortDirection * order || a.name.localeCompare(b.name) || addressFor(a).localeCompare(addressFor(b));
       }
       async function action(op, values = {}) {
         if (busy) return;
@@ -1072,6 +1072,7 @@ Fetcher native launcher ready.
         if (!state) return;
         applyTheme(state.theme);
         $("restartLauncher").hidden = !state.restartRequired;
+        $("installRequirements").disabled = busy || !!requirementsAction?.server?.incompatible;
         const p = state.profiles.find((p) => p.id === state.selectedProfile);
         if (!directInitialized) {
           $("host").value = state.host || "";
@@ -1112,6 +1113,7 @@ Fetcher native launcher ready.
         $("enableNxm").disabled = busy || !umo.installed || umo.browserLinks;
         $("restoreNxm").disabled = busy || !umo.browserLinks;
       }
+      let restartJoin;
       window.fetcherReceive = (event) => {
         if (event.type === "update-progress") {
           updateProgress = event;
@@ -1144,6 +1146,17 @@ Fetcher native launcher ready.
           umoActive = false;
           updateProgress = null;
           if (event.state) state = event.state;
+          if (event.action === "startup" && restartJoin) {
+            const next = restartJoin;
+            restartJoin = null;
+            if (event.ok && state.engineUpdatesChecked && !state.engineUpdates.length) {
+              action(next.op, next);
+              return;
+            }
+            notice("The update could not be verified after restart. Please join again.");
+            render();
+            return;
+          }
           if (isPreviewAction(event.action) && !requirementsAction) {
             render();
             return;
@@ -1251,7 +1264,7 @@ Fetcher native launcher ready.
       }
       function checkBeforeJoin(op, values) {
         requirementsAction = { mode: "client", join: { op, values } };
-        action("clientDetails");
+        action("clientDetails", endpointFor(values));
       }
       function reviewServer(server, mode) {
         requirementsAction = { server, mode };
@@ -1263,7 +1276,8 @@ Fetcher native launcher ready.
         const mode = requirementsAction.mode;
         $("requirementsTitle").textContent = mode === "client" ? "Client Update" :
           (mode === "update" ? "Update " : "Required Mods for ") + requirementsAction.server.name;
-        $("installRequirements").textContent = mode === "install" ? "Download and Set Up" : "Update";
+        $("installRequirements").textContent = mode === "install" ? "Download and Set Up" : "Update and join";
+        $("installRequirements").disabled = !!requirementsAction.server?.incompatible;
         const list = element("ul");
         list.className = "download-list";
         let total = 0, unknown = false;
@@ -1287,6 +1301,8 @@ Fetcher native launcher ready.
         content.append(element("summary", "Required plugins and scripts"), plugins);
         const body = $("requirementsBody");
         body.replaceChildren();
+        if (requirementsAction.server?.incompatible)
+          body.append(element("p", requirementsAction.server.incompatible));
         if (list.childElementCount) body.append(list);
         else body.append(element("p", "No downloads are required."));
         body.append(element("p", "Download size " + (unknown ? (total ? formatBytes(total) + " plus files of unknown size" : "unavailable") : formatBytes(total))));
@@ -1314,11 +1330,17 @@ Fetcher native launcher ready.
         const review = requirementsAction;
         const digest = state.serverDetails.digest;
         $("requirementsDialog").close();
-        if (review.mode === "client") { resumeJoin = review.join || null; action("updateEngine"); return; }
-        resumeJoin = review.mode === "update" ? { op: "joinServer", values: endpointFor(review.server) } : null;
+        requirementsAction = null;
+        if (review.mode === "client") {
+          resumeJoin = review.join;
+          action("updateEngine", { resume: { op: resumeJoin.op, ...resumeJoin.values } });
+          return;
+        }
         withGameFolder(() => {
           installingServer = addressFor(review.server);
-          action("installServer", { ...endpointFor(review.server), digest });
+          const values = endpointFor(review.server);
+          resumeJoin = review.mode === "update" ? { op: "joinServer", values } : null;
+          action("installServer", { ...values, digest, resume: resumeJoin && { op: "joinServer", ...values } });
         });
       };
       $("directSettings").onclick = () => {
@@ -1403,7 +1425,13 @@ Fetcher native launcher ready.
         renderCancellation();
       };
       $("cancelUmo").onclick = $("cancelUmoInDialog").onclick = () => window.fetcherCommand({ op: "cancelUmo" });
-      $("requirementsDialog").addEventListener("close", renderCancellation);
+      $("requirementsDialog").addEventListener("close", () => {
+        if (!$("requirementsDialog").open && !busy) requirementsAction = null;
+        renderCancellation();
+      });
+      $("gameDialog").addEventListener("close", () => {
+        if (!$("gameDialog").open) afterGameFolder = null;
+      });
       $("enableNxm").onclick = () => action("umoProtocol", { enable: true });
       $("restoreNxm").onclick = () => action("umoProtocol", { enable: false });
       $("clearLog").onclick = () => {
@@ -1420,7 +1448,7 @@ Fetcher native launcher ready.
       try {
         state = await window.fetcherGetStatus();
         render();
-        await window.fetcherUiReady?.();
+        restartJoin = (await window.fetcherUiReady?.())?.resume;
         if (window.fetcherUiSmokeTest) {
           const originalState = state;
           const fixtureServer = {
