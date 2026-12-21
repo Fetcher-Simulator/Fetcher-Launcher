@@ -1,30 +1,44 @@
 #pragma once
-#include "native_platform.hpp"
+#include "umo_helper.hpp"
+#include <string_view>
 namespace fetcher {
 // All calls are serialized on the launcher's worker thread. UI sees snapshots
 // only.
 class Backend {
   public:
     using DiscoveryFetch = std::function<std::string(const std::string &, std::uint64_t, bool)>;
-    explicit Backend(fs::path root, Log log = {}, DiscoveryFetch discoveryFetch = {});
+    using UpdateProgress = std::function<void(std::string_view phase, int percent)>;
+    explicit Backend(fs::path root, Log log = {}, DiscoveryFetch discoveryFetch = {},
+                     UmoActivity umoActivity = {}, UpdateProgress updateProgress = {});
+    void disableSelfUpdate() { mNoSelfUpdate = true; }
     Json command(const Json &request);
     Json state() const;
-    Json check(bool repair = false, bool install = false, bool toolsOnly = false);
+    Json check(bool repair = false, bool install = false, bool toolsOnly = false, bool engineOnly = false);
+    static Json fetchServers(const DiscoveryFetch &fetch = httpGet);
+    Json applyServerList(Json refreshed);
     static Json parseServers(const Json &value);
     static std::vector<std::string> loadOrder(const std::vector<std::string> &content,
                                               const std::vector<fs::path> &roots);
-    static void installClient(const fs::path &root, const fs::path &stage, const Json &policy);
-    static void installTools(const fs::path &root, const fs::path &stage);
+    static void installClient(const fs::path &root, const fs::path &stage, const Json &policy,
+                              const Progress &progress = {});
+    static void installTools(const fs::path &root, const fs::path &stage, const Progress &progress = {});
 
   private:
     fs::path mRoot, mManaged;
     Json mSettings, mCatalog, mServers = Json::array(), mStatus, mReview, mStorage, mCleanup, mMigration;
+    Json mServerDetails, mServerExport, mEngineUpdates = Json::array();
+    bool mEngineUpdatesChecked = false;
+    bool mConnectionChecked = false;
+    bool mNoSelfUpdate = false;
     Log mLog;
     DiscoveryFetch mDiscoveryFetch;
+    UmoActivity mUmoActivity;
+    UpdateProgress mUpdateProgress;
     void save();
     Json profile() const;
     Json resolve(const Json &definition);
-    fs::path package(const Json &definition, bool repair);
+    Progress updateProgress(std::string_view phase);
+    fs::path package(const Json &definition, bool repair, bool reportUpdate = false);
     fs::path layout(const fs::path &raw, const Json &definition, const fs::path &gameData,
                     bool fullHash = false);
     fs::path prepare(bool fullHash = false);
@@ -35,7 +49,11 @@ class Backend {
     Json discoveredProfile(const std::string &host, int port);
     void acceptProfile(const Json &profile);
     void syncDiscoveredProfile();
-    void measurePings();
+    Json serverFor(const std::string &host, int port) const;
+    Json serverDetails(const Json &server, const Json &profile);
+    void launchClient(const Json &request, const fs::path &config, bool promptForLogin);
+    static void measurePings(Json &servers);
+    Json serverRows(Json servers) const;
     Json legacyReplacements();
     void automaticallyMigrateLegacyContent();
 };

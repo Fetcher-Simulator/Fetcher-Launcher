@@ -180,7 +180,7 @@ def main():
             wizard = root / 'openmw-wizard.exe'
             wizard_bytes = wizard.read_bytes()
             wizard.unlink()
-            assert 'Updates > Install updates' in command({'op': 'wizard'}, success=False)['error']
+            assert 'Setup wizard files are missing. Install a client update' in command({'op': 'wizard'}, success=False)['error']
             wizard.write_bytes(wizard_bytes)
             command({'op': 'gameData', 'path': str(game)})
             profile = {'schemaVersion': 1, 'id': 'bootstrap-profile', 'name': 'Bootstrap profile fixture',

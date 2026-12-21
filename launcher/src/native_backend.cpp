@@ -3,6 +3,7 @@
 #include "canonical_fallbacks.hpp"
 #include "install_transaction.hpp"
 #include "server_manifest.hpp"
+#include "server_export.hpp"
 #include "umo_helper.hpp"
 #include "storage_management.hpp"
 #include "server_ping.hpp"
@@ -76,6 +77,7 @@ bool protectedPath(const std::string &path, const Json &policy, bool protectModD
     auto p = lower(path);
     if (p == "openmw.cfg" || p == "settings.cfg" || p == "server.cfg" || p == "playerdata.db" ||
         p == "server-lua-storage.bin" || p == "fetcherlauncher.exe" || p == "fetchersetup.exe" ||
+        p == "fetcher-update-channel.json" || p == "fetcher-tester-tools.json" ||
         p == "fetcher-launcher-profiles.json" || p == "fetcher-update-state.json")
         return true;
     for (auto prefix : {"_fetcher_launcher/", "_fetcher_update/", "profiles/", "mp-keys/",
@@ -92,7 +94,7 @@ bool protectedPath(const std::string &path, const Json &policy, bool protectModD
             return true;
     return false;
 }
-bool verifyFiles(const fs::path &root, const Json &records, bool hash) {
+bool verifyFiles(const fs::path &root, const Json &records, bool hash, bool tools = false) {
     if (!records.is_array() || records.empty())
         return false;
     std::set<std::string> seen;
@@ -100,6 +102,8 @@ bool verifyFiles(const fs::path &root, const Json &records, bool hash) {
         auto name = r.at("path").get<std::string>();
         auto p = root / safeRelative(name);
         noLinks(p);
+        if (tools && lower(name) == "fetcher-update-channel.json" && fs::is_regular_file(p))
+            continue; // Operator channel overrides are not a tools integrity failure.
         if (!seen.insert(lower(name)).second || !fs::is_regular_file(p) ||
             fs::file_size(p) != r.at("size").get<std::uintmax_t>() ||
             (hash && sha256(p) != r.at("sha256").get<std::string>()))
@@ -211,6 +215,25 @@ std::vector<std::string> masters(const fs::path &p) {
     }
     return out;
 }
+Json clientChannel(const fs::path &root) {
+    return optional(root / "fetcher-update-channel.json",
+                    {{"clientRepository", "Fetcher-Simulator/Fetcher-Simulator"},
+                     {"clientReleaseTag", "Fetcher-Simulator-Experimental"},
+                     {"clientAssetName", "fetcher-simulator.zip"}});
+}
+std::string incompatibility(const Json &channel, const Json &server) {
+    if (!server.is_object() || channel.value("clientRepository", "") != "Fetcher-Simulator/Fetcher-Simulator" ||
+        channel.value("clientReleaseTag", "") != "Fetcher-Simulator-Experimental" ||
+        channel.value("clientAssetName", "") != "fetcher-simulator.zip")
+        return {};
+    // Keep in sync with MultiplayerProtocolVersion in the experimental client.
+    constexpr int protocol = 27;
+    const auto required = server.value("protocol", 0);
+    if (required <= 0 || required == protocol)
+        return {};
+    return "Incompatible protocol. Server " + std::to_string(required) +
+           ", client " + std::to_string(protocol) + ".";
+}
 Json builtinProfiles() {
     Json catalog = {{"schemaVersion", 1},
             {"profiles",
@@ -268,9 +291,11 @@ bool protectedClientPath(const std::string &name, const Json &policy) {
         "data files/textures/menu_mainmenu_pressed.dds"};
     return protectedPath(name, policy, clientBranding.count(lower(name)) == 0);
 }
-Backend::Backend(fs::path root, Log log, DiscoveryFetch discoveryFetch)
+Backend::Backend(fs::path root, Log log, DiscoveryFetch discoveryFetch, UmoActivity umoActivity,
+                 UpdateProgress updateProgress)
     : mRoot(fs::absolute(root).lexically_normal()), mManaged(mRoot / L"_fetcher_launcher"),
-      mLog(std::move(log)), mDiscoveryFetch(discoveryFetch ? std::move(discoveryFetch) : httpGet) {
+      mLog(std::move(log)), mDiscoveryFetch(discoveryFetch ? std::move(discoveryFetch) : httpGet),
+      mUmoActivity(std::move(umoActivity)), mUpdateProgress(std::move(updateProgress)) {
     noLinks(mManaged);
     recoverInstallTransactions(mRoot);
     mSettings = optional(mManaged / "settings.json", {{"schemaVersion", 1},
@@ -280,6 +305,8 @@ Backend::Backend(fs::path root, Log log, DiscoveryFetch discoveryFetch)
                                                       {"favorites", Json::array()},
                                                       {"localMods", Json::object()}});
     mReview = optional(mManaged / "pending-profile.json");
+    try { mServerExport = optional(mManaged / "server-export.json"); }
+    catch (const std::exception &) { /* A missing or unreadable export does not block the launcher. */ }
     mCatalog = optional(mRoot / "fetcher-launcher-profiles.json", builtinProfiles());
     need(mCatalog.value("schemaVersion", 0) == 1 && mCatalog.at("profiles").is_array() &&
              mCatalog["profiles"].size() <= 256,
@@ -301,7 +328,7 @@ Json Backend::identity() const {
         .value(endpoint(host, mSettings.value("port", 25565)), Json::object());
 }
 void Backend::saveIdentity(const Json &request) {
-    auto host = mSettings.value("host", "");
+    auto host = request.value("host", mSettings.value("host", ""));
     need(!host.empty(), "Select a multiplayer server first.");
     auto account = request.value("account", ""), character = request.value("character", "");
     for (const auto &name : {account, character}) {
@@ -309,7 +336,7 @@ void Backend::saveIdentity(const Json &request) {
         for (unsigned char byte : name)
             need(byte >= 32 && byte != 127, "Invalid account/character name.");
     }
-    mSettings["identities"][endpoint(host, mSettings.value("port", 25565))] = {
+    mSettings["identities"][endpoint(host, request.value("port", mSettings.value("port", 25565)))] = {
         {"account", account},
         {"character", character},
         {"autoEnter", request.value("autoEnter", true)}};
@@ -392,6 +419,7 @@ Json Backend::state() const {
     for (const auto &m : mSettings.value("localMods", Json::object())
                              .value(current.at("id").get<std::string>(), Json::array()))
         mods.push_back(m);
+    auto servers = serverRows(mServers);
     return {
         {"installRoot", utf8(mRoot.wstring())},
         {"profiles", profiles},
@@ -405,7 +433,12 @@ Json Backend::state() const {
          {{"clientInstalled", fs::is_regular_file(mRoot / "openmw.exe")},
           {"gameDataReady", gameReady},
           {"profilePrepared", prepared}}},
-        {"servers", mServers},
+        {"servers", servers},
+        {"identities", mSettings.value("identities", Json::object())},
+        {"serverDetails", mServerDetails},
+        {"serverExport", mServerExport},
+        {"engineUpdates", mEngineUpdates},
+        {"engineUpdatesChecked", mEngineUpdatesChecked},
         {"favorites", mSettings.value("favorites", Json::array())},
         {"mods", mods},
         {"status", mStatus},
@@ -422,9 +455,42 @@ Json Backend::state() const {
         {"canRollbackProfile", fs::is_regular_file(mManaged / "profiles" / id(current.at("id")) /
                                                    "previous-profile.json")}};
 }
+Json Backend::serverRows(Json servers) const {
+    const auto &profiles = mCatalog.at("profiles");
+    Json channel = Json::object();
+    try {
+        auto config = clientChannel(mRoot);
+        if (config.is_object()) channel = std::move(config);
+    }
+    catch (const std::exception &) { /* The preflight reports malformed local configuration. */ }
+    for (auto &server : servers) {
+        server["incompatible"] = incompatibility(channel, server);
+        const auto managed = std::find_if(profiles.begin(), profiles.end(), [&](const auto &p) {
+            return p.value("host", "") == server.at("host") && p.value("port", 0) == server.at("port") &&
+                p.value("mode", "managed") != "installed";
+        });
+        const bool advertised = server.value("profileAdvertised", false);
+        server["action"] = advertised ? "install" : "join";
+        if (managed != profiles.end()) {
+            const auto &p = *managed;
+            auto config = mManaged / "profiles" / id(p.at("id"));
+            Json receipt = Json::object();
+            try { receipt = optional(config / "prepared.json"); }
+            catch (const std::exception &) { /* A broken configuration can be prepared again. */ }
+            const bool installed = fs::is_regular_file(config / "openmw.cfg") && receipt.contains("manifestDigest");
+            const auto digest = advertised ? server.value("profileDigest", "") :
+                p.value("_reviewDigest", "local");
+            server["action"] = installed ? (receipt.at("manifestDigest") == digest ? "join" : "update") : "install";
+        }
+        if (server.at("action") == "join" && !mEngineUpdates.empty())
+            server["action"] = "update";
+    }
+    return servers;
+}
 Json Backend::parseServers(const Json &value) {
     need(value.is_array() && value.size() <= 2048, "Invalid master server response.");
     Json out = Json::array();
+    std::set<std::string> seen;
     for (const auto &s : value)
         try {
             auto host = s.at("host").get<std::string>();
@@ -444,6 +510,7 @@ Json Backend::parseServers(const Json &value) {
             bool advertised = s.contains("mod_profile_sha256");
             if (advertised)
                 profileUrl.clear();
+            if (!seen.insert(lower(endpoint(host, port))).second) continue;
             out.push_back({{"profileUrl", profileUrl},
                            {"profileAdvertised", advertised},
                            {"profileDigest", digest},
@@ -451,6 +518,7 @@ Json Backend::parseServers(const Json &value) {
                            {"host", host},
                            {"port", port},
                            {"name", name},
+                           {"passwordProtected", s.value("password_protected", Json())},
                            {"currentPlayers", now},
                            {"maxPlayers", max},
                            {"protocol", s.value("protocol_version", 0)},
@@ -459,7 +527,39 @@ Json Backend::parseServers(const Json &value) {
         } catch (const std::exception &) { /* Ignore malformed entries, never turn
                                               them into executable arguments. */
         }
+    need(value.empty() || !out.empty(), "No valid listings in master server response.");
     return out;
+}
+Json Backend::serverFor(const std::string &host, int port) const {
+    for (const auto &server : mServers)
+        if (server.at("host") == host && server.at("port") == port)
+            return server;
+    return Json();
+}
+Json Backend::serverDetails(const Json &server, const Json &p) {
+    Json downloads = Json::array();
+    const auto append = [&](const Json &definition, bool engine) {
+        auto ref = resolve(definition);
+        auto hash = ref.at("sha256").get<std::string>();
+        const auto path = mManaged / "packages" / hash;
+        auto receipt = readPackageReceipt(path);
+        const bool cached = receipt.value("sha256", "") == hash && verifyPackageCache(path, receipt, false, false);
+        Json size = definition.value("downloadBytes", ref.value("downloadBytes", Json()));
+        if (size.is_null() && ref.contains("url")) {
+            try { size = httpDownloadSize(ref.at("url")); }
+            catch (const std::exception &) { /* Hosts may omit or reject HEAD. */ }
+        }
+        downloads.push_back({{"name", definition.value("name", definition.at("id").get<std::string>())},
+                             {"url", ref.value("url", "")}, {"nexus", ref.value("nexus", Json())},
+                             {"size", size}, {"cached", cached}, {"engine", engine}});
+    };
+    for (const auto &package : p.value("packages", Json::array()))
+        append(package, false);
+    for (const auto &update : mEngineUpdates)
+        append(update, true);
+    return {{"server", server}, {"updates", mEngineUpdates}, {"downloads", downloads}, {"disk", diskSpace(mManaged)},
+            {"destination", utf8((mManaged / "packages").wstring())},
+            {"digest", p.value("_reviewDigest", "local")}, {"content", p.value("content", Json::array())}};
 }
 Json Backend::discoveredProfile(const std::string &host, int port) {
     for (const auto &server : mServers) {
@@ -533,7 +633,15 @@ void Backend::syncDiscoveredProfile() {
     if (!required)
         return;
     // Revalidate on each preparation/Play, including after launcher restart.
-    mServers = parseServers(parseJson(mDiscoveryFetch("https://master.fetchers.org/v1/servers", 8 * 1024 * 1024, false)));
+    auto refreshed = parseServers(parseJson(mDiscoveryFetch("https://master.fetchers.org/v1/servers", 8 * 1024 * 1024, false)));
+    for (auto &entry : refreshed) {
+        const auto previous = serverFor(entry.at("host"), entry.at("port"));
+        if (previous.is_object() && previous.contains("pingMs")) {
+            entry["pingMs"] = previous.at("pingMs");
+            entry["pingMethod"] = previous.at("pingMethod");
+        }
+    }
+    mServers = std::move(refreshed);
     auto p = discoveredProfile(host, port);
     need(!p.is_null(), "This server no longer advertises its mod profile. Refresh or contact its owner.");
     auto status = mStatus;
@@ -548,7 +656,7 @@ Json Backend::resolve(const Json &d) {
         auto hash = lower(d.at("sha256").get<std::string>());
         need(std::regex_match(hash, std::regex("[0-9a-f]{64}")),
              "Direct package requires SHA-256.");
-        return {{"url", d.at("url")}, {"sha256", hash}};
+        return {{"url", d.at("url")}, {"sha256", hash}, {"downloadBytes", d.value("downloadBytes", Json())}};
     }
     auto repo = d.at("repository").get<std::string>(), tag = d.at("releaseTag").get<std::string>(),
          asset = d.at("assetName").get<std::string>();
@@ -567,13 +675,25 @@ Json Backend::resolve(const Json &d) {
             if (d.contains("sha256"))
                 need(lower(d.at("sha256")) == digest.substr(7),
                      "GitHub archive no longer matches the server's pinned SHA-256.");
-            return {{"url", a.at("browser_download_url")},
+            return {{"url", a.at("browser_download_url")}, {"downloadBytes", a.value("size", Json())},
+                    {"commit", release.value("target_commitish", "")},
                     {"sha256", digest.substr(7)},
                     {"source", repo + "@" + tag}};
         }
     throw std::runtime_error("Release asset is missing: " + asset);
 }
-fs::path Backend::package(const Json &definition, bool repair) {
+Progress Backend::updateProgress(std::string_view phase) {
+    if (!mUpdateProgress)
+        return {};
+    return [this, phase, lastPercent = -2](std::uint64_t completed, std::uint64_t total) mutable {
+        const int percent = total ? static_cast<int>(std::min(completed, total) * 100 / total) : -1;
+        if (percent != lastPercent) {
+            lastPercent = percent;
+            mUpdateProgress(phase, percent);
+        }
+    };
+}
+fs::path Backend::package(const Json &definition, bool repair, bool reportUpdate) {
     auto ref = resolve(definition);
     auto hash = ref.at("sha256").get<std::string>();
     auto dest = longPath(mManaged / "packages" / hash);
@@ -590,7 +710,7 @@ fs::path Backend::package(const Json &definition, bool repair) {
     if (!fs::is_regular_file(archive) || sha256(archive) != hash) {
         if (ref.contains("nexus")) {
             if (mSettings.value("nexusProvider", "umo") == "umo") {
-                downloadUmo(mRoot, ref.at("nexus"), hash, archive, mLog);
+                downloadUmo(mRoot, ref.at("nexus"), hash, archive, mLog, mUmoActivity);
             } else {
                 need(fs::is_regular_file(mManaged / "nexus-key.bin"),
                      "This Nexus file needs your Nexus API key, or download its exact "
@@ -615,9 +735,17 @@ fs::path Backend::package(const Json &definition, bool repair) {
                 ref["url"] = links.at(0).at("URI");
             }
         }
-        if (!fs::is_regular_file(archive) || sha256(archive) != hash)
-            download(ref.at("url"), archive, hash, mLog);
+        if (!fs::is_regular_file(archive) || sha256(archive) != hash) {
+            auto progress = reportUpdate ? updateProgress("download") : Progress{};
+            const auto size = ref.value("downloadBytes", Json());
+            const auto expectedBytes = size.is_number_unsigned() ? size.get<std::uint64_t>() : 0;
+            if (progress)
+                progress(0, expectedBytes);
+            download(ref.at("url"), archive, hash, mLog, progress, expectedBytes);
+        }
     }
+    if (reportUpdate && mUpdateProgress)
+        mUpdateProgress("install", 0);
     auto stage = longPath(mManaged / "staging" / ("package-" + stamp()));
     try {
         auto kind = detectArchiveFormat(archive);
@@ -701,11 +829,13 @@ fs::path Backend::layout(const fs::path &raw, const Json &definition, const fs::
     }
     return dest;
 }
-void Backend::installClient(const fs::path &root, const fs::path &stage, const Json &policy) {
-    installTransaction(root, stage, policy, false);
+void Backend::installClient(const fs::path &root, const fs::path &stage, const Json &policy,
+                            const Progress &progress) {
+    installTransaction(root, stage, policy, false, progress);
+    ensureBaseConfiguration(root);
 }
-void Backend::installTools(const fs::path &root, const fs::path &stage) {
-    installTransaction(root, stage, Json::object(), true);
+void Backend::installTools(const fs::path &root, const fs::path &stage, const Progress &progress) {
+    installTransaction(root, stage, Json::object(), true, progress, true);
 }
 fs::path Backend::gameData() const {
     std::vector<fs::path> candidates;
@@ -717,7 +847,7 @@ fs::path Backend::gameData() const {
         if (fs::is_regular_file(p / L"Morrowind.esm") && fs::is_regular_file(p / L"Tribunal.esm") &&
             fs::is_regular_file(p / L"Bloodmoon.esm"))
             return fs::absolute(p);
-    throw std::runtime_error("Set your owned Morrowind Data Files folder under Mods. Morrowind, "
+    throw std::runtime_error("Choose your owned Morrowind Data Files folder. Morrowind, "
                              "Tribunal and Bloodmoon are required.");
 }
 std::vector<std::string> Backend::loadOrder(const std::vector<std::string> &content,
@@ -858,32 +988,69 @@ fs::path Backend::prepare(bool fullHash) {
     automaticallyMigrateLegacyContent();
     return config;
 }
-Json Backend::check(bool repair, bool install, bool toolsOnly) {
+Json Backend::check(bool repair, bool install, bool toolsOnly, bool engineOnly) {
+    mConnectionChecked = false;
+    if (!toolsOnly)
+        mEngineUpdatesChecked = false;
     InstallLock lock(mRoot);
     if (install)
         assertGameStopped(mRoot);
     Json reasons = Json::array();
-    const Json tools = {{"id", "tools"},
-                        {"repository", "Skooma-Breath/Fetcher-Updater"},
-                        {"releaseTag", "fetcher-tester-tools"},
-                        {"assetName", "fetcher-tester-tools.zip"}};
-    const auto toolsRef = resolve(tools);
-    auto toolsState = optional(mManaged / "tools.json");
-    bool toolsCurrent = toolsState.value("sha256", "") == toolsRef.at("sha256");
+    Json engineUpdates = Json::array();
+    // A freshly extracted portable ZIP has inventories but no local installer receipts.
+    // Require an exact published commit and all file hashes before treating it as current.
+    auto portable = [&](const Json &ref, const Json &inventory, bool tools) {
+        const auto commit = ref.value("commit", "");
+        if (commit.size() != 40 || inventory.value(tools ? "sourceCommit" : "clientCommit", "") != commit)
+            return false;
+        const auto files = inventory.value("files", Json::array());
+        const auto has = [&](const std::string &name) {
+            return std::any_of(files.begin(), files.end(), [&](const Json &entry) {
+                return entry.value("path", "") == name;
+            });
+        };
+        return (tools ? has("FetcherLauncher.exe") && has("ui/index.html") : has("openmw.exe")) &&
+               verifyFiles(mRoot, files, true, tools);
+    };
+    auto approved = [&](const Json &definition) {
+        if (install && engineOnly)
+            need(mServerDetails.is_object() && mServerDetails.contains("updates") &&
+                     std::find(mServerDetails.at("updates").begin(), mServerDetails.at("updates").end(),
+                               definition) != mServerDetails.at("updates").end(),
+                 "Release changed after review. Please review the new update.");
+    };
+    Json tools = {{"id", "tools"},
+                  {"repository", "Skooma-Breath/Fetcher-Updater"},
+                  {"releaseTag", "fetcher-tester-tools"},
+                  {"assetName", "fetcher-tester-tools.zip"}};
+    bool toolsCurrent = true;
     bool toolsInstalled = false;
-    if (toolsCurrent && repair) {
-        auto inventory = optional(mRoot / "fetcher-tester-tools.json");
-        toolsCurrent = verifyFiles(mRoot, inventory.value("files", Json::array()), true);
-    }
-    if (!toolsCurrent) {
-        reasons.push_back("Launcher/tools");
-        if (install) {
-            installTools(mRoot, package(tools, false));
-            writeAtomic(mManaged / "tools.json", toolsRef.dump(2));
-            toolsCurrent = true;
-            toolsInstalled = true;
-            if (mLog)
-                mLog("Launcher/tools installed. The GUI will restart if its executable or interface changed.\n");
+    if (!mNoSelfUpdate) {
+        const auto toolsRef = resolve(tools);
+        tools.update(toolsRef);
+        tools["name"] = "Fetcher Launcher and tools";
+        auto toolsState = optional(mManaged / "tools.json");
+        toolsCurrent = toolsState.value("sha256", "") == toolsRef.at("sha256");
+        if (!toolsState.contains("sha256"))
+            toolsCurrent = portable(toolsRef, optional(mRoot / "fetcher-tester-tools.json"), true);
+        else if (toolsCurrent && repair) {
+            auto inventory = optional(mRoot / "fetcher-tester-tools.json");
+            toolsCurrent = verifyFiles(mRoot, inventory.value("files", Json::array()), true, true);
+        }
+        if (!toolsCurrent) {
+            reasons.push_back("Launcher/tools");
+            if (install) {
+                approved(tools);
+                auto stage = package(toolsRef, false, true);
+                installTools(mRoot, stage, updateProgress("install"));
+                writeAtomic(mManaged / "tools.json", toolsRef.dump(2));
+                toolsCurrent = true;
+                toolsInstalled = true;
+                if (mLog)
+                    mLog("Launcher/tools installed. The GUI will restart if its executable or interface changed.\n");
+            }
+            if (!toolsCurrent)
+                engineUpdates.push_back(tools);
         }
     }
     if (toolsOnly) {
@@ -893,38 +1060,46 @@ Json Backend::check(bool repair, bool install, bool toolsOnly) {
                                                : "Launcher/tools are current; the selected server profile is unavailable."}};
         return mStatus;
     }
-    auto channel = optional(mRoot / "fetcher-update-channel.json",
-                            {{"clientRepository", "Fetcher-Simulator/Fetcher-Simulator"},
-                             {"clientReleaseTag", "Fetcher-Simulator"},
-                             {"clientAssetName", "fetcher-simulator.zip"}});
+    const auto channel = clientChannel(mRoot);
     Json client = {{"id", "client"},
                    {"repository", channel.at("clientRepository")},
                    {"releaseTag", channel.at("clientReleaseTag")},
                    {"assetName", channel.at("clientAssetName")}};
     auto ref = resolve(client);
+    client.update(ref);
+    client["name"] = "Fetcher Simulator client";
     auto state = optional(mManaged / "client.json");
     auto legacy = optional(mRoot / "fetcher-update-state.json");
     auto previous = legacy.value("client", Json::object());
     bool digestMatches =
         state.value("sha256", "") == ref.at("sha256") ||
-        previous.value("assetDigest", "") == "sha256:" + ref.at("sha256").get<std::string>();
+        (!state.contains("sha256") && previous.value("assetDigest", "") == "sha256:" + ref.at("sha256").get<std::string>());
     bool clientCurrent = digestMatches && fs::is_regular_file(mRoot / "openmw.exe");
     if (clientCurrent) {
         auto inv = optional(mRoot / "fetcher-client-files.json");
-        clientCurrent = verifyFiles(mRoot, inv.value("files", Json::array()), repair);
+        clientCurrent = verifyFiles(mRoot, inv.value("files", Json::array()), repair || engineOnly);
     }
+    else if (!state.contains("sha256") && !previous.contains("assetDigest"))
+        clientCurrent = portable(ref, optional(mRoot / "fetcher-client-files.json"), false);
     if (!clientCurrent) {
         reasons.push_back("Native client");
         if (install) {
-            auto stage = package(client, false);
-            installClient(mRoot, stage, optional(mRoot / "fetcher-client-protection-policy.json"));
+            approved(client);
+            auto stage = package(ref, false, true);
+            installClient(mRoot, stage, optional(mRoot / "fetcher-client-protection-policy.json"),
+                          updateProgress("install"));
             writeAtomic(mManaged / "client.json", ref.dump(2));
             clientCurrent = true;
         }
+        if (!clientCurrent)
+            engineUpdates.push_back(client);
     }
+    mEngineUpdates = std::move(engineUpdates);
+    mEngineUpdatesChecked = true;
+    mConnectionChecked = engineOnly && mEngineUpdates.empty();
     auto p = profile();
     bool modsCurrent = true;
-    if (p.value("mode", "managed") != "installed")
+    if (!engineOnly && p.value("mode", "managed") != "installed")
         for (const auto &d : p.at("packages")) {
             auto r = resolve(d);
             auto dir = longPath(mManaged / "packages" / r.at("sha256").get<std::string>());
@@ -946,7 +1121,7 @@ Json Backend::check(bool repair, bool install, bool toolsOnly) {
                     modsCurrent = false;
             }
         }
-    if (install && p.value("mode", "managed") != "installed")
+    if (install && !engineOnly && p.value("mode", "managed") != "installed")
         prepare(repair);
     bool current = clientCurrent && modsCurrent && toolsCurrent;
     mStatus = {{"schemaVersion", 1},
@@ -959,13 +1134,23 @@ Json Backend::check(bool repair, bool install, bool toolsOnly) {
                {"profile", p.at("id")}};
     return mStatus;
 }
-void Backend::measurePings() {
+Json Backend::fetchServers(const DiscoveryFetch &fetch) {
+    auto servers = parseServers(parseJson(fetch("https://master.fetchers.org/v1/servers", 8 * 1024 * 1024, false)));
+    measurePings(servers);
+    return servers;
+}
+Json Backend::applyServerList(Json refreshed) {
+    auto rows = serverRows(refreshed);
+    mServers = std::move(refreshed);
+    return rows;
+}
+void Backend::measurePings(Json &servers) {
     std::vector<std::string> hosts;
-    for (const auto& server : mServers) hosts.push_back(server.at("host"));
+    for (const auto& server : servers) hosts.push_back(server.at("host"));
     auto pings = FetcherNet::measureServerPings(hosts);
     for (std::size_t i = 0; i < pings.size(); ++i) {
-        mServers[i]["pingMs"] = pings[i].milliseconds < 0 ? Json() : Json(pings[i].milliseconds);
-        mServers[i]["pingMethod"] = pings[i].milliseconds<0?"unavailable":pings[i].tcp?"TCP":"ICMP";
+        servers[i]["pingMs"] = pings[i].milliseconds < 0 ? Json() : Json(pings[i].milliseconds);
+        servers[i]["pingMethod"] = pings[i].milliseconds<0?"unavailable":pings[i].tcp?"TCP":"ICMP";
     }
 }
 Json Backend::legacyReplacements() {
@@ -1052,13 +1237,133 @@ Json Backend::command(const Json &q) {
         } catch (const std::exception &e) {
             if (mLog) mLog(std::string("Startup update check unavailable: ") + e.what() + "\n");
             mStatus = {{"status", "checkFailed"},
-                       {"message", "Update check unavailable. Retry on Updates; your saved setup is unchanged."}};
+                       {"message", mEngineUpdatesChecked
+                                       ? "Launcher and client checked. The mod profile check was unavailable."
+                                       : "Update check unavailable. Retry when connecting."}};
         }
-        measurePings();
+        measurePings(mServers);
         return state();
     }
     if (op == "prepare" || op == "launch" || op == "check")
         syncDiscoveredProfile();
+    if ((op == "joinDirect" || op == "joinServer") && mServers.empty()) {
+        try {
+            mServers = parseServers(parseJson(mDiscoveryFetch(
+                "https://master.fetchers.org/v1/servers", 8 * 1024 * 1024, false)));
+        } catch (const std::exception &) {
+            if (op == "joinServer") throw;
+        }
+    }
+    if (op == "clientDetails" || op == "joinDirect" || op == "joinServer" || op == "installServer") {
+        if (q.contains("host")) {
+            const auto problem = incompatibility(clientChannel(mRoot), serverFor(q.at("host"), q.at("port")));
+            need(problem.empty(), problem);
+        }
+    }
+    if (op == "clientDetails") {
+        check(false, false, false, true);
+        mServerDetails = serverDetails(Json(), Json::object());
+        return state();
+    }
+    if (op == "updateEngine") {
+        check(false, true, false, true);
+        mServerDetails = Json();
+        return state();
+    }
+    if (op == "exportZip" || op == "exportProfile") {
+        need(!q.at("config").get<std::string>().empty() && !q.at("folder").get<std::string>().empty(),
+             "Choose a reference openmw.cfg and output folder.");
+        auto key = id(q.at("id"));
+        auto version = q.at("version").get<std::string>();
+        need(std::regex_match(version, std::regex("[a-zA-Z0-9][a-zA-Z0-9._-]{0,47}")),
+             "Use a short pack version with letters, numbers, dots, dashes or underscores.");
+        InstallLock lock(mRoot);
+        if (op == "exportZip") {
+            auto config = fs::absolute(fs::path(wide(q.at("config")))).lexically_normal();
+            auto output = fs::absolute(fs::path(wide(q.at("folder")))) / wide(key + "-" + version + ".zip");
+            mServerExport = exportServerZip(config, output, mLog);
+            mServerExport["id"] = key;
+            mServerExport["version"] = version;
+            mServerExport["folder"] = utf8(output.parent_path().wstring());
+            writeAtomic(mManaged / "server-export.json", mServerExport.dump(2));
+        } else {
+            need(!q.at("name").get<std::string>().empty() && q.at("name").get<std::string>().size() <= 160,
+                 "Enter a server name up to 160 UTF-8 bytes.");
+            need(q.at("method") == "umo" ||
+                     (mServerExport.is_object() && mServerExport.value("id", "") == key &&
+                      mServerExport.value("version", "") == version),
+                 "Create a ZIP for this server ID and version first.");
+            auto result = exportServerProfile(q, mServerExport, mLog);
+            if (!mServerExport.is_object())
+                mServerExport = Json::object();
+            mServerExport.update(result);
+            writeAtomic(mManaged / "server-export.json", mServerExport.dump(2));
+        }
+        return state();
+    }
+    if (op == "serverDetails" || op == "installServer" || op == "joinServer") {
+        const auto host = q.at("host").get<std::string>();
+        const auto port = q.at("port").get<int>();
+        command({{"op", "selectServer"}, {"host", host}, {"port", port}});
+        if (op == "serverDetails") {
+            const auto server = serverFor(host, port);
+            need(!server.is_null(), "This server is no longer listed. Refresh the browser.");
+            check(false, false, false, true);
+            mServerDetails = serverDetails(server, profile());
+            return state();
+        }
+        syncDiscoveredProfile();
+        const auto listed = serverFor(host, port);
+        need(!listed.is_null(), "Server is no longer listed. Refresh the browser.");
+        const auto problem = incompatibility(clientChannel(mRoot), listed);
+        need(problem.empty(), problem);
+        const auto p = profile();
+        const auto digest = p.value("_reviewDigest", "local");
+        if (op == "installServer") {
+            need(digest == q.at("digest"), "Server requirements changed. Review the new download first.");
+            assertGameStopped(mRoot);
+            gameData();
+            check(false, true, false, true);
+            prepare();
+            mServerDetails = Json();
+            return state();
+        }
+        fs::path config;
+        if (p.value("mode", "managed") != "installed") {
+            config = mManaged / "profiles" / id(p.at("id"));
+            const auto receipt = optional(config / "prepared.json");
+            need(fs::is_regular_file(config / "openmw.cfg") && receipt.value("manifestDigest", "") == digest,
+                 "Review and install this server's current mods before joining.");
+        }
+        if (!mConnectionChecked)
+            check(false, false, false, true);
+        need(mEngineUpdates.empty(), "Review the available client update before joining.");
+        mConnectionChecked = false;
+        if (!config.empty()) {
+            assertGameStopped(mRoot);
+            config = prepare();
+        }
+        launchClient(q, config, listed.value("passwordProtected", Json()) == true);
+        return state();
+    }
+    if (op == "joinDirect") {
+        if (!mConnectionChecked)
+            check(false, false, false, true);
+        need(mEngineUpdates.empty(), "Review the available client update before joining.");
+        mConnectionChecked = false;
+        const auto host = q.at("host").get<std::string>();
+        const auto port = q.at("port").get<int>();
+        endpoint(host, port);
+        mSettings["host"] = host;
+        mSettings["port"] = port;
+        mSettings["profile"] = "installed";
+        mStatus = Json();
+        save();
+        const auto listed = serverFor(host, port);
+        const bool password = listed.is_object() && listed.value("passwordProtected", Json()) == true;
+        launchClient(q, {}, password || q.value("promptForLogin", false));
+        return state();
+    }
     if (op == "rollbackUpdate") {
         restoreInstallBackup(mRoot, q.at("id"));
         mStatus = {{"status", "restored"},
@@ -1066,8 +1371,7 @@ Json Backend::command(const Json &q) {
         return state();
     }
     if (op == "refreshServers") {
-        mServers = parseServers(parseJson(mDiscoveryFetch("https://master.fetchers.org/v1/servers", 8 * 1024 * 1024, false)));
-        measurePings();
+        applyServerList(fetchServers(mDiscoveryFetch));
         return state();
     }
     if (op == "selectServer") {
@@ -1123,6 +1427,8 @@ Json Backend::command(const Json &q) {
     }
     if (op == "gameData") {
         auto path = fs::path(wide(q.at("path").get<std::string>()));
+        if (fs::is_directory(path / "Data Files"))
+            path /= "Data Files";
         need(fs::is_regular_file(path / "Morrowind.esm") &&
                  fs::is_regular_file(path / "Tribunal.esm") &&
                  fs::is_regular_file(path / "Bloodmoon.esm"),
@@ -1228,7 +1534,7 @@ Json Backend::command(const Json &q) {
         return state();
     }
     if (op == "umoConnect") {
-        connectUmo(mRoot, mLog);
+        connectUmo(mRoot, mLog, mUmoActivity);
         mSettings["nexusProvider"] = "umo";
         save();
         return state();
@@ -1370,32 +1676,11 @@ Json Backend::command(const Json &q) {
         return state();
     }
     if (op == "launch") {
-        assertGameStopped(mRoot);
-        if (q.contains("account"))
-            saveIdentity(q);
         need(mStatus.is_null() || mStatus.empty() || mStatus.value("upToDate", false) ||
                  mStatus.value("status", "") == "checkFailed",
              "Install known available client/profile updates before launching.");
-        auto cfg = prepare();
-        std::vector<std::wstring> args;
-        if (!cfg.empty())
-            args.push_back(L"--config=" + cfg.wstring());
-        auto host = mSettings.value("host", "");
-        if (!host.empty()) {
-            auto selected = identity();
-            auto account = selected.value("account", ""),
-                 character = selected.value("character", "");
-            need(!account.empty(), "Enter your multiplayer account under Servers before playing.");
-            args.push_back(L"--connect=" + wide(endpoint(host, mSettings.value("port", 25565))));
-            args.push_back(L"--mp-account=" + wide(account));
-            if (!character.empty()) {
-                args.push_back(L"--mp-character=" + wide(character));
-                args.push_back(L"--mp-profile-root=" + (mRoot / "profiles").wstring());
-                if (selected.value("autoEnter", true))
-                    args.push_back(L"--mp-auto-enter=1");
-            }
-        }
-        launch(mRoot / L"openmw.exe", args, mRoot);
+        assertGameStopped(mRoot);
+        launchClient(q, prepare(), false);
         return state();
     }
     if (op == "wizard") {
@@ -1403,12 +1688,43 @@ Json Backend::command(const Json &q) {
                                  "platforms/qwindows.dll", "qt.conf"}) {
             if (!fs::is_regular_file(mRoot / name))
                 throw std::runtime_error(
-                    "Setup wizard files are missing. Close the game and use Updates > Install "
-                    "updates. You can also select Morrowind Data Files under Mods > Save folder.");
+                    "Setup wizard files are missing. Install a client update or select your "
+                    "Morrowind Data Files folder directly.");
         }
         launch(mRoot / L"openmw-wizard.exe", {}, mRoot);
         return state();
     }
     throw std::runtime_error("Unknown launcher action.");
+}
+void Backend::launchClient(const Json &request, const fs::path &config, bool promptForLogin) {
+    assertGameStopped(mRoot);
+    if (request.contains("account"))
+        saveIdentity(request);
+    std::vector<std::wstring> args;
+    if (!config.empty())
+        args.push_back(L"--config=" + config.wstring());
+    const auto host = mSettings.value("host", "");
+    if (!host.empty()) {
+        gameData();
+        const auto selected = identity();
+        const auto account = selected.value("account", "");
+        const auto character = selected.value("character", "");
+        if (request.at("op") == "launch")
+            need(!account.empty(), "Enter your multiplayer account before playing.");
+        args.push_back(L"--connect=" + wide(endpoint(host, mSettings.value("port", 25565))));
+        if (!account.empty())
+            args.push_back(L"--mp-account=" + wide(account));
+        if (!account.empty() && !character.empty()) {
+            args.push_back(L"--mp-character=" + wide(character));
+            args.push_back(L"--mp-profile-root=" + (mRoot / "profiles").wstring());
+            if (!promptForLogin && selected.value("autoEnter", true))
+                args.push_back(L"--mp-auto-enter=1");
+        }
+        if (promptForLogin || account.empty() || (character.empty() &&
+                (request.at("op") == "joinServer" || request.at("op") == "joinDirect")))
+            args.push_back(L"--mp-login");
+    }
+    ensureBaseConfiguration(mRoot);
+    launch(mRoot / L"openmw.exe", args, mRoot);
 }
 } // namespace fetcher

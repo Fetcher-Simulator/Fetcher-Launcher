@@ -9,6 +9,7 @@
 #include <fstream>
 #include <iostream>
 #include <thread>
+#include <set>
 #include <miniz.h>
 #include <windows.h>
 using namespace fetcher;
@@ -81,26 +82,57 @@ void startupTests(const fs::path &root) {
     auto fetch = [&](const std::string &url, std::uint64_t, bool) {
         if (url == "https://master.fetchers.org/v1/servers") {
             ++lists;
-            return std::string("[]");
+            return Json::array({{{"host", "127.0.0.1"}, {"port", 25569}, {"name", "Vanilla"},
+                                 {"current_players", 0}, {"max_players", 32}, {"protocol_version", 27}}}).dump();
         }
         check(url.rfind("https://api.github.com/repos/", 0) == 0, "startup fetches only release metadata");
         ++releases;
         auto name = url.find("fetcher-tester-tools") != std::string::npos ? "fetcher-tester-tools.zip" : "fetcher-simulator.zip";
-        return Json{{"assets", Json::array({{{"name", name}, {"digest", "sha256:" + std::string(64, 'a')},
+        const char digest = url.find("/tags/Fetcher-Simulator-Experimental") != std::string::npos ? 'a' : 'b';
+        return Json{{"assets", Json::array({{{"name", name}, {"digest", "sha256:" + std::string(64, digest)},
                                               {"browser_download_url", "https://example.org/download.zip"}}})}}.dump();
     };
     Backend backend(install, {}, fetch);
     auto state = backend.command({{"op", "startup"}});
-    check(lists == 1 && releases == 2 && state.at("status").at("status") == "updateAvailable",
+    check(lists == 1 && releases == 2 && state.at("status").at("status") == "updateAvailable" &&
+              state.at("engineUpdatesChecked") == true && state.at("engineUpdates").size() == 2,
           "startup refreshes servers and checks launcher/client releases once");
     check(!fs::exists(install / "_fetcher_launcher/downloads") &&
               read(install / "openmw.cfg") == "content=Personal.esp\n",
           "startup update check does not install or alter configuration");
+    // Standalone build with a stale stable-channel client and no installed channel file.
+    const auto devRoot = root / "development-startup";
+    writeAtomic(devRoot / "openmw.cfg", "content=Personal.esp\n");
+    writeAtomic(devRoot / "openmw.exe", "old client");
+    writeAtomic(devRoot / "fetcher-client-files.json", Json{{"files", Json::array({
+        {{"path", "openmw.exe"}, {"size", fs::file_size(devRoot / "openmw.exe")},
+         {"sha256", sha256(devRoot / "openmw.exe")}}})}}.dump());
+    writeAtomic(devRoot / "_fetcher_launcher/client.json", Json{{"sha256", std::string(64, 'b')}}.dump());
+    Backend development(devRoot, {}, fetch);
+    development.disableSelfUpdate();
+    releases = 0;
+    auto devState = development.command({{"op", "startup"}});
+    check(releases == 1 && devState.at("engineUpdates").size() == 1 &&
+              devState.at("engineUpdates").at(0).at("id") == "client",
+          "Development mode skips launcher release but checks client updates");
+    check(devState.at("engineUpdates").at(0).at("releaseTag") == "Fetcher-Simulator-Experimental" &&
+              devState.at("engineUpdatesChecked") == true && devState.at("servers").at(0).at("action") == "update",
+          "Standalone development build detects stale stable client and shows Update rather than Join");
+    check(read(devRoot / "openmw.exe") == "old client" && !fs::exists(devRoot / "fetcher-update-channel.json"),
+          "Development update discovery does not replace client or write channel configuration");
+    writeAtomic(devRoot / "fetcher-update-channel.json",
+                Json{{"clientRepository", "Fetcher-Simulator/Fetcher-Simulator"},
+                     {"clientReleaseTag", "Fetcher-Simulator"}, {"clientAssetName", "fetcher-simulator.zip"}}.dump());
+    releases = 0;
+    auto explicitChannel = development.command({{"op", "startup"}});
+    check(releases == 1 && explicitChannel.at("engineUpdates").empty() &&
+              explicitChannel.at("servers").at(0).at("action") == "join",
+          "An explicit stable channel is respected in development mode");
     Backend offline(install, {}, [](const std::string &, std::uint64_t, bool) -> std::string {
         throw std::runtime_error("offline fixture");
     });
     auto failed = offline.command({{"op", "startup"}});
-    check(failed.at("status").at("status") == "checkFailed" &&
+    check(failed.at("status").at("status") == "checkFailed" && failed.at("engineUpdatesChecked") == false &&
               failed.at("selectedProfile") == "installed", "offline startup keeps saved setup and allows retry");
     try {
         offline.command({{"op", "launch"}});
@@ -116,6 +148,104 @@ void startupTests(const fs::path &root) {
         check(std::string(e.what()).find("Install known available") != std::string::npos,
               "known available client updates still block stale launch");
     }
+}
+void connectionTests(const fs::path &root) {
+    const auto install = root / "connection";
+    const auto managed = install / "_fetcher_launcher";
+    const auto game = install / "Data Files";
+    for (const auto *file : {"Morrowind.esm", "Tribunal.esm", "Bloodmoon.esm"})
+        plugin(game / file);
+    wchar_t path[MAX_PATH]{};
+    GetModuleFileNameW(nullptr, path, MAX_PATH);
+    auto recorder = fs::path(path).parent_path() / "fetcher-launch-fixture.exe";
+    auto capture = install / "launch-capture.json";
+    auto arguments = [&] {
+        for (int attempt = 0; attempt < 200 && !fs::exists(capture); ++attempt)
+            Sleep(25);
+        Sleep(100);
+        auto args = readJson(capture).at("arguments").get<std::vector<std::string>>();
+        fs::remove(capture);
+        return std::set<std::string>(args.begin(), args.end());
+    };
+    const auto hash = textSha256("test release");
+    const auto commit = std::string(40, 'c');
+    auto release = hash;
+    auto cache = managed / "packages" / hash;
+    fs::create_directories(cache);
+    fs::copy_file(recorder, cache / "openmw.exe");
+    Json files = Json::array({{{"path", "openmw.exe"}, {"size", fs::file_size(recorder)}, {"sha256", sha256(recorder)}}});
+    const auto inventory = cache / "fetcher-client-files.json";
+    writeAtomic(inventory, Json{{"schemaVersion", 1}, {"clientCommit", commit}, {"files", files}}.dump());
+    files.push_back({{"path", "fetcher-client-files.json"}, {"size", fs::file_size(inventory)}, {"sha256", sha256(inventory)}});
+    writeAtomic(cache / ".fetcher-package.json", Json{{"sha256", hash}, {"files", files}}.dump());
+    writeAtomic(install / "mp-keys/marker", "preserved");
+    Json server = {{"host", "127.0.0.1"}, {"port", 25567}, {"name", "Local"}, {"current_players", 0},
+                   {"max_players", 16}, {"protocol_version", 27}};
+    bool offline = false;
+    auto fetch = [&](const std::string &url, std::uint64_t, bool) {
+        if (url == "https://master.fetchers.org/v1/servers") {
+            if (offline) throw std::runtime_error("offline");
+            return Json::array({server, server}).dump();
+        }
+        check(url == "https://api.github.com/repos/Fetcher-Simulator/Fetcher-Simulator/releases/tags/Fetcher-Simulator-Experimental",
+              "connection uses only official client metadata with self-update disabled");
+        return Json{{"target_commitish", commit}, {"assets", Json::array({{{"name", "fetcher-simulator.zip"}, {"digest", "sha256:" + release},
+            {"size", 123u}, {"browser_download_url", "https://example.org/client.zip"}}})}}.dump();
+    };
+    Backend app(install, {}, fetch);
+    app.disableSelfUpdate();
+    app.command({{"op", "gameData"}, {"path", utf8(game.wstring())}});
+    app.command({{"op", "identity"}, {"host", "127.0.0.1"}, {"port", 25567}, {"account", "Fixture"},
+                 {"character", "Test"}, {"autoEnter", true}});
+    auto poll = [&] { return app.applyServerList(Backend::fetchServers(fetch)); };
+    check(poll().size() == 1, "duplicate endpoints collapsed");
+    server["current_players"] = 1;
+    check(poll()[0]["currentPlayers"] == 1, "live counts change");
+    offline = true;
+    rejects(poll, "temporary registry failure");
+    check(app.state()["servers"][0]["currentPlayers"] == 1, "last good list retained");
+    offline = false;
+    Json direct = {{"op", "joinDirect"}, {"host", "127.0.0.1"}, {"port", 25567}};
+    Json join = direct;
+    join["op"] = "joinServer";
+    rejects([&] { app.command(direct); }, "direct connect enforces update without GUI");
+    rejects([&] { app.command(join); }, "server join enforces update without GUI");
+    auto review = [&] { return app.command({{"op", "clientDetails"}}).at("engineUpdates").size(); };
+    auto approve = [&] { app.command({{"op", "updateEngine"}}); };
+    check(review() == 1 && !fs::exists(capture), "missing client requires approval");
+    release = textSha256("changed release");
+    rejects(approve, "changed release must be reviewed again");
+    check(!fs::exists(capture) && !fs::exists(install / "openmw.exe"), "failed update does not launch");
+    release = hash;
+    review();
+    approve();
+    app.command(direct);
+    auto args = arguments();
+    check(args.count("--mp-account=Fixture") && args.count("--mp-character=Test") &&
+              args.count("--connect=127.0.0.1:25567") && args.count("--mp-auto-enter=1") &&
+              !args.count("--mp-login") && read(install / "mp-keys/marker") == "preserved",
+          "direct update retains saved identity, endpoint and key");
+    fs::remove(managed / "client.json");
+    check(review() == 0, "verified portable client does not download itself");
+    auto damaged = read(recorder);
+    damaged.back() ^= 1;
+    writeAtomic(install / "openmw.exe", damaged);
+    check(review() == 1, "same-size corruption detected before joining");
+    approve();
+    check(sha256(install / "openmw.exe") == sha256(recorder) && review() == 0, "client repaired once");
+    direct["promptForLogin"] = true;
+    app.command(direct);
+    args = arguments();
+    check(args.count("--mp-login") && !args.count("--mp-auto-enter=1"), "direct login preference");
+    server["password_protected"] = true;
+    poll();
+    app.command(join);
+    check(arguments().count("--mp-login"), "password protected listing requests native login");
+    server["protocol_version"] = 25;
+    check(!poll()[0]["incompatible"].get<std::string>().empty(), "incompatible server visible with explanation");
+    rejects([&] { app.command(join); }, "incompatible browser join blocked");
+    rejects([&] { app.command(direct); }, "known incompatible direct join blocked");
+    check(!fs::exists(capture), "no launch on protocol mismatch");
 }
 void serverExportTests(const fs::path &root) {
     const auto dir = root / "server-export";
@@ -147,6 +277,59 @@ void serverExportTests(const fs::path &root) {
           published.at("fallbacks").size() == 1 &&
           published.at("packages").at(0).at("sha256") == sha256(out),
           "Hosted profile pins ZIP, fallbacks and plugin order");
+    plugin(dir / "vanilla/Tribunal.esm");
+    plugin(dir / "vanilla/Bloodmoon.esm");
+    const auto player = dir / "player";
+    writeAtomic(player / "openmw.exe", "fixture");
+    const auto hash = sha256(out);
+    fs::create_directories(player / "_fetcher_launcher/downloads");
+    fs::copy_file(out, player / "_fetcher_launcher/downloads" / (hash + ".zip"));
+    auto text = published.dump();
+    Json listed = {{"id", "01234567-89ab-4cde-8fab-0123456789ab"}, {"host", "127.0.0.1"}, {"port", 25565},
+        {"name", "Test Server"}, {"current_players", 0}, {"max_players", 32}, {"password_protected", true},
+        {"mod_profile_sha256", textSha256(text)}};
+    const auto clientHash = sha256(player / "openmw.exe");
+    writeAtomic(player / "_fetcher_launcher/client.json", Json{{"sha256", clientHash}}.dump());
+    writeAtomic(player / "fetcher-client-files.json", Json{{"files", Json::array({
+        {{"path", "openmw.exe"}, {"size", 7}, {"sha256", clientHash}}})}}.dump());
+    Backend launcher(player, {}, [&](const std::string &url, std::uint64_t, bool) {
+        if (url.find("api.github.com") != std::string::npos)
+            return Json{{"assets", Json::array({{{"name", "fetcher-simulator.zip"},
+                {"digest", "sha256:" + clientHash}, {"browser_download_url", "https://example.org/client"}}})}}.dump();
+        return url == "https://master.fetchers.org/v1/servers" ? Json::array({listed}).dump() : text;
+    });
+    launcher.disableSelfUpdate();
+    launcher.command({{"op", "gameData"}, {"path", utf8((dir / "vanilla").wstring())}});
+    const auto gameServer = Json{{"host", "127.0.0.1"}, {"port", 25565}};
+    auto detailsRequest = gameServer;
+    detailsRequest["op"] = "serverDetails";
+    auto preview = launcher.command(detailsRequest);
+    check(preview["servers"][0]["action"] == "install" && preview["servers"][0]["passwordProtected"] == true &&
+          preview["serverDetails"]["downloads"][0]["size"] == fs::file_size(out),
+          "New hosted server shows its protection and pinned download size before installation");
+    auto installRequest = gameServer;
+    installRequest["op"] = "installServer";
+    installRequest["digest"] = preview["serverDetails"]["digest"];
+    auto prepared = launcher.command(installRequest);
+    check(fs::is_regular_file(player / "openmw.cfg"), "Server setup creates base configuration anchor");
+    check(read(player / "openmw.cfg").find("resources=") != std::string::npos,
+          "Base configuration contains resource path");
+    check(prepared["servers"][0]["action"] == "join", "Server row becomes Join after preparing reviewed mods");
+    auto newer = published;
+    newer["version"] = "2";
+    newer.erase("fallbacks");
+    text = newer.dump();
+    listed["mod_profile_sha256"] = textSha256(text);
+    auto updated = launcher.command({{"op", "refreshServers"}});
+    check(updated["servers"][0]["action"] == "update", "Changed advertised digest shows Update");
+    rejects([&] { launcher.command(installRequest); }, "Install refuses a manifest that changed after review");
+    preview = launcher.command(detailsRequest);
+    installRequest["digest"] = preview["serverDetails"]["digest"];
+    auto installed = launcher.command(installRequest);
+    auto generated = read(player / "_fetcher_launcher/profiles" /
+                          installed.at("selectedProfile").get<std::string>() / "openmw.cfg");
+    check(generated.find("fallback=FontColor_color_header,") != std::string::npos,
+          "Clean launcher without tools package uses embedded canonical fallbacks");
     rejects([&] { exportServerZip(config, out, {}); }, "ZIP export does not overwrite an existing pack");
     writeAtomic(config, "data=vanilla\ndata=mods\ncontent=Morrowind.esm\ncontent=Disabled.esp\n");
     rejects([&] { exportServerProfile(request, archive, {}); }, "Changed load order requires a new ZIP");
@@ -437,6 +620,7 @@ int main() {
         check(safeRelative("Data Files/meshes/keyboard.nif").filename() == L"keyboard.nif",
               "ordinary asset path");
         startupTests(root);
+        connectionTests(root);
         serverExportTests(root);
         runtimeTests(root);
         discoveryTests(root);
