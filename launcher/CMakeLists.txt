@@ -40,16 +40,9 @@ set(JSON_BuildTests OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(json GIT_REPOSITORY https://github.com/nlohmann/json.git GIT_TAG v3.11.3 GIT_SHALLOW TRUE)
 set(BUILD_EXAMPLES OFF CACHE BOOL "" FORCE)
 set(BUILD_TESTS OFF CACHE BOOL "" FORCE)
-FetchContent_Declare(miniz GIT_REPOSITORY https://github.com/richgel999/miniz.git GIT_TAG 3.0.2 GIT_SHALLOW TRUE)
+FetchContent_Declare(miniz GIT_REPOSITORY https://github.com/richgel999/miniz.git GIT_TAG 3.0.2 GIT_SHALLOW TRUE
+    PATCH_COMMAND "${CMAKE_COMMAND}" -P "${CMAKE_CURRENT_SOURCE_DIR}/cmake/PatchMiniz.cmake")
 FetchContent_MakeAvailable(json miniz)
-# Miniz hardcodes /Zi in its directory flags. Cached MSVC builds need
-# object-local debug information rather than a shared compiler PDB.
-if(MSVC AND CMAKE_C_COMPILER_LAUNCHER MATCHES "sccache")
-    get_directory_property(miniz_c_flags DIRECTORY "${miniz_SOURCE_DIR}" DEFINITION CMAKE_C_FLAGS)
-    if(miniz_c_flags MATCHES "/Zi")
-        target_compile_options(miniz PRIVATE /Z7)
-    endif()
-endif()
 include(cmake/ArchiveDependencies.cmake)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/umo/adapter.py" UMO_ADAPTER_SOURCE)
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/umo/LICENSE" UMO_LICENSE_SOURCE)
