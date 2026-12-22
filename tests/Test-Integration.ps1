@@ -393,22 +393,9 @@ try {
         -Message "Fresh tester-tools install did not install FetcherVehicles.omwaddon."
     Assert-True -Condition (Test-Path -LiteralPath (Join-Path $freshRoot "FetcherLauncher.exe") -PathType Leaf) `
         -Message "Fresh tester-tools install did not install FetcherLauncher.exe."
-    Assert-True -Condition (Test-Path -LiteralPath (Join-Path $freshRoot "ui\index.html") -PathType Leaf) `
-        -Message "Fresh tester-tools install did not install the Fetcher Launcher HTML interface."
-    Assert-True -Condition (Test-Path -LiteralPath (Join-Path $freshRoot "ui\assets\fetcher-float.gif") -PathType Leaf) `
-        -Message "Fresh tester-tools install did not install the Fetcher Launcher background animation."
-    Assert-True -Condition ((Get-Item -LiteralPath (Join-Path $freshRoot "ui\assets\fetcher-float.gif")).Length -gt 0) `
-        -Message "Installed Fetcher Launcher background animation is empty."
-    Assert-True -Condition (Test-Path -LiteralPath (Join-Path $freshRoot "ui\assets\fetcher-float-right.gif") -PathType Leaf) `
-        -Message "Fresh tester-tools install did not install the right-facing Fetcher Launcher background animation."
-    Assert-True -Condition ((Get-Item -LiteralPath (Join-Path $freshRoot "ui\assets\fetcher-float-right.gif")).Length -gt 0) `
-        -Message "Installed right-facing Fetcher Launcher background animation is empty."
-    Assert-True -Condition (Test-Path -LiteralPath (Join-Path $freshRoot "ui\assets\potm2504a.jpg") -PathType Leaf) `
-        -Message "Fresh tester-tools install did not install the Fetcher Launcher space background."
-    Assert-True -Condition ((Get-Item -LiteralPath (Join-Path $freshRoot "ui\assets\potm2504a.jpg")).Length -gt 0) `
-        -Message "Installed Fetcher Launcher space background is empty."
-    Assert-True -Condition (Test-Path -LiteralPath (Join-Path $freshRoot "FetcherLauncher-THIRD-PARTY-NOTICES.txt") -PathType Leaf) `
-        -Message "Fresh tester-tools install did not install Fetcher Launcher third-party notices."
+    $installedTools = Get-Content -LiteralPath (Join-Path $freshRoot 'fetcher-tester-tools.json') -Raw | ConvertFrom-Json
+    Assert-True -Condition ((Test-Path -LiteralPath (Join-Path $freshRoot "ui\index.html")) -eq (-not $installedTools.launcherEmbeddedUi)) `
+        -Message "Installed UI layout does not match tools inventory."
     $clientModReceipt = Get-Content -LiteralPath (Join-Path $freshRoot "_fetcher_update\client-mod-bundle.json") -Raw | ConvertFrom-Json
     Assert-True -Condition ([string]$clientModReceipt.assetDigest -eq "sha256:$(Get-Sha256 -Path $clientModBundle)") `
         -Message "Client mod bundle receipt did not record the verified archive digest."

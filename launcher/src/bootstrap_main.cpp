@@ -262,7 +262,7 @@ struct SetupWindow {
     }
 };
 }
-int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+int runFetcherBootstrap() {
     Options args;
     try {
         options(args);

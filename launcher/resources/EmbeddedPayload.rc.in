@@ -1,0 +1,10 @@
+#include "resource.h"
+IDR_UI_HTML RCDATA "@CMAKE_CURRENT_BINARY_DIR@/generated-ui/index.html"
+IDR_ROCKET_LEFT RCDATA "@CMAKE_CURRENT_SOURCE_DIR@/ui/assets/fetcher-float.gif"
+IDR_ROCKET_RIGHT RCDATA "@CMAKE_CURRENT_SOURCE_DIR@/ui/assets/fetcher-float-right.gif"
+IDR_BACKGROUND RCDATA "@CMAKE_CURRENT_SOURCE_DIR@/ui/assets/potm2504a.jpg"
+IDR_CHANNEL RCDATA "@CMAKE_CURRENT_SOURCE_DIR@/../release-root/fetcher-update-channel.json"
+IDR_POLICY RCDATA "@CMAKE_CURRENT_SOURCE_DIR@/../release-root/fetcher-client-protection-policy.json"
+IDR_NOTICES RCDATA "@CMAKE_CURRENT_SOURCE_DIR@/THIRD_PARTY_NOTICES.txt"
+// Increment for each published standalone launcher release.
+IDR_LAUNCHER_GENERATION RCDATA { 1L }

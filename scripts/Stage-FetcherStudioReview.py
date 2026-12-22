@@ -54,7 +54,7 @@ def main():
     assert all(name.startswith('files/server/server-lua-packages/') for name in changed), changed
     inventory = verify_zip(args.tools_dir / 'fetcher-tester-tools.zip', 'fetcher-tester-tools.json')
     assets = []
-    for name in ('fetcher-tester-tools.zip', 'FetcherSetup.exe', 'Install-Fetcher-Tester-Tools.ps1',
+    for name in ('fetcher-tester-tools.zip', 'FetcherLauncher.exe', 'Install-Fetcher-Tester-Tools.ps1',
                  'Setup-Fetcher-Updater.bat', 'fetcher-simulator-umo.json'):
         target = publish / name
         assert not target.exists(), target

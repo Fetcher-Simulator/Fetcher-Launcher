@@ -279,7 +279,7 @@ Json estimateStorage(const fs::path &root, const Json &profile, const StorageRes
     }
     return result;
 }
-Json scanUnusedCache(const fs::path &root, const StorageResolver &resolve) {
+Json scanUnusedCache(const fs::path &root, const StorageResolver &resolve, bool engineOnly) {
     InstallLock lock(root);
     Json result = {{"candidates", Json::array()}, {"bytes", 0}, {"retained", 0}, {"canClean", false}};
     auto managed = root / "_fetcher_launcher";
@@ -308,6 +308,7 @@ Json scanUnusedCache(const fs::path &root, const StorageResolver &resolve) {
         return result;
     }
     std::map<std::string, std::string> labels;
+    std::set<std::string> engineKeys;
     for (auto kind : {"packages", "layouts", "downloads"}) {
         auto base = managed / kind;
         noLinks(base);
@@ -325,6 +326,7 @@ Json scanUnusedCache(const fs::path &root, const StorageResolver &resolve) {
                 noLinks(entry.path());
                 Json candidate = {{"kind", kind}, {"key", key}};
                 if (std::string(kind) == "downloads") {
+                    if (engineOnly && !engineKeys.count(key)) continue;
                     need(entry.is_regular_file(), "Archive cache entry is not a file.");
                     need(entry.file_size() <= 4ull * 1024 * 1024 * 1024, "Archive cache size exceeds its limit.");
                     candidate["bytes"] = entry.file_size(); candidate["files"] = 1;
@@ -335,6 +337,13 @@ Json scanUnusedCache(const fs::path &root, const StorageResolver &resolve) {
                     auto receipt = readPackageReceipt(entry.path());
                     auto files = tree(entry.path());
                     need(owns(entry.path(), kind, key, receipt, files, false), "Cache has unknown or changed files.");
+                    if (engineOnly) {
+                        if (std::string(kind) != "packages") continue;
+                        const bool client = files.files.count("fetcher-client-files.json") && files.files.count("openmw.exe");
+                        const bool tools = files.files.count("fetcher-tester-tools.json") && files.files.count("fetcherlauncher.exe");
+                        if (!client && !tools) continue;
+                        engineKeys.insert(key);
+                    }
                     candidate["bytes"] = files.bytes; candidate["files"] = files.files.size();
                     candidate["snapshot"] = files.snapshot;
                     candidate["receiptHash"] = sha256(entry.path() / ".fetcher-package.json");
@@ -356,10 +365,10 @@ Json scanUnusedCache(const fs::path &root, const StorageResolver &resolve) {
     result["message"] = "Only unused managed caches are listed. Saved profiles, rollback data and manual mod folders are retained.";
     return result;
 }
-Json cleanUnusedCache(const fs::path &root, const std::string &token, const StorageResolver &resolve) {
+Json cleanUnusedCache(const fs::path &root, const std::string &token, const StorageResolver &resolve, bool engineOnly) {
     InstallLock lock(root);
     assertGameStopped(root);
-    auto plan = scanUnusedCache(root, resolve);
+    auto plan = scanUnusedCache(root, resolve, engineOnly);
     need(plan.value("canClean", false) && plan.value("token", "") == token,
          "Storage changed or cleanup is unavailable. Scan the cache again.");
     // Validate every candidate before deleting anything, including same-size edits.
@@ -373,7 +382,7 @@ Json cleanUnusedCache(const fs::path &root, const std::string &token, const Stor
                  "Cached files were modified; nothing removed.");
         }
     }
-    auto fresh = scanUnusedCache(root, resolve);
+    auto fresh = scanUnusedCache(root, resolve, engineOnly);
     need(fresh.value("token", "") == token && fresh.value("canClean", false), "Saved references changed. Scan again.");
     for (const auto &candidate : fresh["candidates"]) {
         auto path = candidatePath(root, candidate);

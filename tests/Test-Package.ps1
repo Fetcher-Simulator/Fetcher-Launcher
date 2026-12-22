@@ -137,29 +137,14 @@ try {
     if (-not $manifestPaths.Contains("FetcherLauncher.exe")) {
         throw "Package is missing FetcherLauncher.exe."
     }
-    if (-not $manifestPaths.Contains("FetcherLauncher-THIRD-PARTY-NOTICES.txt")) {
-        throw "Package is missing Fetcher Launcher third-party notices."
-    }
-    if (-not $manifestPaths.Contains("ui/index.html")) {
-        throw "Package is missing the Fetcher Launcher HTML interface."
-    }
-    if (-not $manifestPaths.Contains("ui/assets/fetcher-float.gif")) {
-        throw "Package is missing the Fetcher Launcher background animation."
-    }
-    if ((Get-Item -LiteralPath (Join-Path $workRoot "ui\assets\fetcher-float.gif")).Length -le 0) {
-        throw "Fetcher Launcher background animation is empty."
-    }
-    if (-not $manifestPaths.Contains("ui/assets/fetcher-float-right.gif")) {
-        throw "Package is missing the right-facing Fetcher Launcher background animation."
-    }
-    if ((Get-Item -LiteralPath (Join-Path $workRoot "ui\assets\fetcher-float-right.gif")).Length -le 0) {
-        throw "Right-facing Fetcher Launcher background animation is empty."
-    }
-    if (-not $manifestPaths.Contains("ui/assets/potm2504a.jpg")) {
-        throw "Package is missing the Fetcher Launcher space background."
-    }
-    if ((Get-Item -LiteralPath (Join-Path $workRoot "ui\assets\potm2504a.jpg")).Length -le 0) {
-        throw "Fetcher Launcher space background is empty."
+    if ($manifest.launcherEmbeddedUi) {
+        if (@($manifestPaths | Where-Object { $_ -like 'ui/*' }).Count -ne 0) {
+            throw "Standalone package contains obsolete external UI files."
+        }
+    } else {
+        foreach ($name in @('ui/index.html','ui/assets/fetcher-float.gif','ui/assets/fetcher-float-right.gif','ui/assets/potm2504a.jpg')) {
+            if (-not $manifestPaths.Contains($name)) { throw "Legacy restart bridge missing $name" }
+        }
     }
     if ((Get-Item -LiteralPath (Join-Path $workRoot "FetcherLauncher.exe")).Length -le 0) {
         throw "FetcherLauncher.exe is empty."

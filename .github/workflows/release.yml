@@ -28,7 +28,7 @@ jobs:
           .\scripts\Build-FetcherTesterTools.ps1 `
             -OutputDir "${{ github.workspace }}\release-assets" `
             -LauncherDir "${{ github.workspace }}\release-assets\fetcher-launcher" `
-            -SourceCommit "${{ github.sha }}"
+            -SourceCommit "${{ github.sha }}" -LegacyRestartBridge
 
       - name: Validate tester tools package and installer
         shell: pwsh
@@ -51,10 +51,10 @@ jobs:
             -Tag "fetcher-tester-tools" `
             -TargetCommit "${{ github.sha }}" `
             -Title "Fetcher Simulator Updater and Tester Tools" `
-            -Notes "Extract the complete Fetcher-Simulator-Experimental client ZIP or run FetcherSetup.exe. Choose View Mods on a compatible server, then Download and Set Up. Join and Direct Connect check for client updates. Older launchers can upgrade through Updates > Install updates." `
+            -Notes "Extract the complete Fetcher-Simulator-Experimental client ZIP or run FetcherLauncher.exe. Choose View Mods on a compatible server, then Download and Set Up. Join and Direct Connect check for client updates. Older launchers can upgrade through Updates > Install updates." `
             -Assets @(
               "${{ github.workspace }}\release-assets\fetcher-tester-tools.zip"
-              "${{ github.workspace }}\release-assets\FetcherSetup.exe"
+              "${{ github.workspace }}\release-assets\FetcherLauncher.exe"
               "${{ github.workspace }}\release-assets\Install-Fetcher-Tester-Tools.ps1"
               "${{ github.workspace }}\release-assets\Setup-Fetcher-Updater.bat"
               "${{ github.workspace }}\release-assets\fetcher-simulator-umo.json"

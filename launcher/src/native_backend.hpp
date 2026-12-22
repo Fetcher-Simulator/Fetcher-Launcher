@@ -39,6 +39,7 @@ class Backend {
     Json resolve(const Json &definition);
     Progress updateProgress(std::string_view phase);
     fs::path package(const Json &definition, bool repair, bool reportUpdate = false);
+    void discardUpdatePayload(const fs::path &stage, const Json &reference);
     fs::path layout(const fs::path &raw, const Json &definition, const fs::path &gameData,
                     bool fullHash = false);
     fs::path prepare(bool fullHash = false);

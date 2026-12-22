@@ -1,6 +1,7 @@
 #include "native_backend.hpp"
 #include "install_transaction.hpp"
 #include <windows.h>
+#include "../resources/resource.h"
 #include <iostream>
 using namespace fetcher;
 namespace {
@@ -46,6 +47,16 @@ void seed(const fs::path &root, const fs::path &stage, bool tools) {
         inventory(root, false, {exe, "old-client.dat"});
         inventory(stage, false, {exe, "new-client.dat"});
     }
+}
+void generationFixture(const fs::path &source, const fs::path &target, DWORD generation) {
+    fs::create_directories(target.parent_path());
+    fs::copy_file(source, target, fs::copy_options::overwrite_existing);
+    auto update = BeginUpdateResourceW(target.c_str(), FALSE);
+    check(update != nullptr, "open generation fixture");
+    check(UpdateResourceW(update, RT_RCDATA, MAKEINTRESOURCEW(IDR_LAUNCHER_GENERATION),
+                          MAKELANGID(LANG_NEUTRAL, SUBLANG_NEUTRAL), &generation, sizeof(generation)) != 0,
+          "write generation fixture");
+    check(EndUpdateResourceW(update, FALSE) != 0, "commit generation fixture");
 }
 void preserved(const fs::path &root) {
     check(read(root / "openmw.cfg") == "personal configuration" &&
@@ -121,37 +132,38 @@ int wmain(int argc, wchar_t **argv) {
                 check(recoverInstallTransactions(install).empty(), "recovery is idempotent");
                 preserved(install);
             }
+        for (int point : {1, 2, 3}) {
+            auto test = root / ("generation-" + std::to_string(point));
+            auto installed = test / "install", incoming = test / "stage";
+            seed(installed, incoming, true);
+            generationFixture(exe, installed / "FetcherLauncher.exe", 1);
+            generationFixture(exe, incoming / "FetcherLauncher.exe", 2);
+            writeAtomic(installed / "ui/custom.txt", "personal UI file");
+            inventory(installed, true, {"FetcherLauncher.exe", "ui/index.html"});
+            inventory(incoming, true, {"FetcherLauncher.exe"});
+            auto oldHash = sha256(installed / "FetcherLauncher.exe");
+            auto newHash = sha256(incoming / "FetcherLauncher.exe");
+            crash(exe, installed, incoming, true, point);
+            Backend recovered(installed);
+            check(sha256(installed / "FetcherLauncher.exe") == oldHash, "interrupted generation upgrade rolls back");
+            check(read(installed / "ui/index.html") == "old interface", "interrupted migration restores legacy UI");
+            Backend::installTools(installed, incoming);
+            check(sha256(installed / "FetcherLauncher.exe") == newHash, "higher generation replaces installed launcher");
+            check(!fs::exists(installed / "ui/index.html"), "verified obsolete UI removed");
+            check(read(installed / "ui/custom.txt") == "personal UI file", "unowned UI file preserved");
+            generationFixture(exe, incoming / "FetcherLauncher.exe", 1);
+            inventory(incoming, true, {"FetcherLauncher.exe"});
+            Backend::installTools(installed, incoming);
+            check(sha256(installed / "FetcherLauncher.exe") == newHash, "lower generation rejected");
+            preserved(installed);
+        }
         auto install = root / "manual/install", stage = root / "manual/stage";
         seed(install, stage, true);
         Backend::installTools(install, stage);
         Backend backend(install);
-        auto snapshots = backend.state().at("updateBackups");
-        check(snapshots.size() == 1, "completed update visible in rollback list");
-        auto id = snapshots[0].at("id").get<std::string>();
-        auto backup = install / "_fetcher_launcher/rollback" / id;
-        writeAtomic(install / "ui/index.html", "local edit after update");
-        rejects([&] { restoreInstallBackup(install, id); },
-                "rollback refuses post-update local edits");
-        check(read(install / "FetcherLauncher.exe") == "new executable" &&
-                  read(install / "ui/index.html") == "local edit after update",
-              "failed rollback changes nothing");
-        writeAtomic(install / "ui/index.html", "new interface");
-        auto saved = read(backup / "files/FetcherLauncher.exe");
-        writeAtomic(backup / "files/FetcherLauncher.exe", "corrupt backup");
-        rejects([&] { restoreInstallBackup(install, id); },
-                "corrupt backup rejected before restore");
-        check(read(install / "ui/index.html") == "new interface",
-              "corrupt backup does not partially restore other files");
-        writeAtomic(backup / "files/FetcherLauncher.exe", saved);
-        backend.command({{"op", "rollbackUpdate"}, {"id", id}});
-        check(read(install / "FetcherLauncher.exe") == "old executable" &&
-                  read(install / "ui/index.html") == "old interface",
-              "operator rollback restores old launcher/UI");
-        check(backend.state().at("updateBackups").empty(),
-              "restored backup cannot be applied twice");
+        check(listInstallBackups(install).empty(), "successful update retains no rollback backup");
+        check(read(install / "FetcherLauncher.exe") == "new executable", "committed update remains installed");
         preserved(install);
-        rejects([&] { restoreInstallBackup(install, "../outside"); },
-                "rollback path traversal rejected");
         // The actual public Vehicles archive inventories three client-owned menu images.
         auto branded = root / "branding/install", brandedStage = root / "branding/stage";
         seed(branded, brandedStage, false);
@@ -172,7 +184,7 @@ int wmain(int argc, wchar_t **argv) {
         check(read(branded / "Data Files/personal.esp") == "personal mod",
               "branding install preserves unrelated mod files");
         preserved(branded);
-        auto brandedId = listInstallBackups(branded)[0].at("id").get<std::string>();
+        check(listInstallBackups(branded).empty(), "successful client update retains no rollback backup");
         rejects([&] {
             Backend::installClient(branded, brandedStage,
                 Json{{"exactPaths", Json::array({branding.front()})}});
@@ -188,16 +200,12 @@ int wmain(int argc, wchar_t **argv) {
                 "arbitrary client-supplied mod files remain protected");
         check(read(branded / "Data Files/personal.esp") == "personal mod",
               "rejected mod payload preserves the original");
-        restoreInstallBackup(branded, brandedId);
-        for (const auto &name : branding)
-            check(read(branded / name) == "previous branding", "rollback restores old menu images");
         preserved(branded);
         // An interrupted restore is safe to resume from a mixture of old and new bytes.
         auto resume = root / "resume/install", resumeStage = root / "resume/stage";
         seed(resume, resumeStage, true);
-        Backend::installTools(resume, resumeStage);
-        auto resumeId = listInstallBackups(resume)[0].at("id").get<std::string>();
-        auto resumeBackup = resume / "_fetcher_launcher/rollback" / resumeId;
+        crash(exe, resume, resumeStage, true, 2);
+        auto resumeBackup = fs::directory_iterator(resume / "_fetcher_launcher/rollback")->path();
         writeAtomic(resume / "FetcherLauncher.exe", "old executable");
         writeAtomic(resumeBackup / "restoring.json", "{}");
         Backend restarted(resume);

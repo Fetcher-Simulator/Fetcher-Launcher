@@ -62,7 +62,7 @@ def main():
         staged_ui = Path(process['ExecutablePath']).parent / 'ui/index.html'
         assert staged_ui.read_bytes() == old_files['ui/index.html']
         snapshots = list((root / '_fetcher_launcher/rollback').glob('tx-tools-*'))
-        assert len(snapshots) == 1 and (snapshots[0] / 'rolled-back.json').exists()
+        assert not snapshots, 'Recovered transaction payload should be discarded'
         report = {'oldSourceCommit': old_manifest['sourceCommit'], 'previousExecutableSha256': expected,
                   'interruptedFiles': 2, 'restoredOriginalInventory': True, 'personalFilesPreserved': True,
                   'matchingPreviousGuiRestarted': True, 'previewProcessId': process['ProcessId'],

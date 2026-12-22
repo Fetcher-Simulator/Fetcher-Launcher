@@ -298,6 +298,7 @@ struct Options {
     bool selfTest = false;
     bool uiSmokeTest = false;
     bool runUpdater = false;
+    bool explicitRoot = false;
     bool quickCheck = false;
     bool statusOnly = false;
     bool staged = false;
@@ -324,6 +325,7 @@ Options ParseOptions() {
         const std::wstring argument = arguments[index];
         if (argument == L"--install-root" && index + 1 < argumentCount) {
             options.installRoot = fs::path(arguments[++index]);
+            options.explicitRoot = true;
         } else if (argument == L"--log-file" && index + 1 < argumentCount) {
             options.logFile = fs::path(arguments[++index]);
         } else if (argument == L"--request-file" && index + 1 < argumentCount) {
@@ -414,6 +416,36 @@ fs::path GetLauncherStageBase() {
     const fs::path localAppData(rawPath);
     CoTaskMemFree(rawPath);
     return localAppData / L"FetcherSimulator" / L"LauncherStaging";
+}
+
+fs::path EmbeddedUi(const fs::path &executable) {
+    const auto hash = fetcher::sha256(executable);
+    const auto root = GetLauncherStageBase().parent_path() / L"EmbeddedUI" / fetcher::wide(hash);
+    fetcher::InstallLock lock(root);
+    const std::pair<int, const wchar_t*> resources[] = {
+        {IDR_UI_HTML, L"index.html"},
+        {IDR_ROCKET_LEFT, L"assets/fetcher-float.gif"},
+        {IDR_ROCKET_RIGHT, L"assets/fetcher-float-right.gif"},
+        {IDR_BACKGROUND, L"assets/potm2504a.jpg"}
+    };
+    for (const auto &[id, name] : resources) {
+        const auto resource = FindResourceW(nullptr, MAKEINTRESOURCEW(id), MAKEINTRESOURCEW(10));
+        const auto loaded = resource ? LoadResource(nullptr, resource) : nullptr;
+        const auto size = resource ? SizeofResource(nullptr, resource) : 0;
+        const auto data = loaded ? static_cast<const char*>(LockResource(loaded)) : nullptr;
+        if (!data || !size) throw std::runtime_error("Embedded launcher resource is missing.");
+        const std::string bytes(data, size);
+        const auto path = root / name;
+        fetcher::noLinks(path);
+        if (!fs::is_regular_file(path) || fs::file_size(path) != size ||
+            fetcher::sha256(path) != fetcher::textSha256(bytes)) {
+            auto temporary = path;
+            temporary += L".new";
+            fetcher::noLinks(temporary);
+            fetcher::writeAtomic(path, bytes);
+        }
+    }
+    return root / L"index.html";
 }
 
 void CleanupOldStagedLaunchers(const fs::path &currentExecutable) {
@@ -609,7 +641,7 @@ class LauncherApp {
               PostEvent(fetcher::Json{{"type", "update-progress"}, {"phase", phase}, {"percent", percent}}.dump());
           }) {
         if (noSelfUpdate) mBackend.disableSelfUpdate();
-        if (!uiFile.empty()) mLoadedRuntime = fetcher::launcherRuntime(executable, uiFile.parent_path());
+        if (!uiFile.empty()) mLoadedRuntime = fetcher::sha256(executable);
         mSnapshot = mBackend.state().dump();
     }
     ~LauncherApp() {
@@ -657,15 +689,15 @@ class LauncherApp {
             auto state = mBackend.state();
             bool changed = false;
             try {
-                changed = !mLoadedRuntime.empty() && fetcher::launcherRuntime(
-                    mRoot / "FetcherLauncher.exe", mRoot / "ui") != mLoadedRuntime;
+                changed = !mLoadedRuntime.empty() && fetcher::sha256(
+                    mRoot / "FetcherLauncher.exe") != mLoadedRuntime;
             } catch (const std::exception &) {
                 changed = true; // Missing/partial files must be verified before any handoff.
             }
             state["restartRequired"] = changed;
             const auto op = request.value("op", "");
             if (ok && !mClosing && changed && (op == "update" || op == "updateEngine" || op == "installServer" ||
-                                  op == "repair" || op == "rollbackUpdate" ||
+                                  op == "repair" ||
                                   op == "restartLauncher")) {
                 PostEvent(R"({"type":"restarting"})");
                 try {
@@ -738,7 +770,7 @@ class LauncherApp {
     fs::path mRoot;
     bool mDebug = false;
     bool mNoSelfUpdate = false;
-    fetcher::Json mLoadedRuntime;
+    std::string mLoadedRuntime;
     fetcher::Backend mBackend;
     std::atomic<bool> mBusy{false}, mClosing{false}, mUmoActive{false};
     std::thread mWorker, mPoll;
@@ -750,8 +782,90 @@ class LauncherApp {
 
 } // namespace
 
+int runFetcherBootstrap();
 int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
+    // A bare downloaded launcher uses the same verified installation workflow as setup.
+    int argc = 0;
+    auto argv = CommandLineToArgvW(GetCommandLineW(), &argc);
+    bool bootstrap = false;
+    if (argv) {
+        for (int i = 1; i < argc; ++i)
+            if (std::wstring(argv[i]) == L"--install") bootstrap = true;
+        LocalFree(argv);
+    }
     Options options = ParseOptions();
+    if (bootstrap && options.explicitRoot) return runFetcherBootstrap();
+    if (options.requestFile.empty() && !options.runUpdater && !options.selfTest &&
+        !options.uiSmokeTest && !options.staged && options.umoNxm.empty() &&
+        !options.explicitRoot && (bootstrap ||
+        (!fs::exists(options.installRoot / L"openmw.exe") &&
+         !fs::exists(options.installRoot / L"_fetcher_launcher" / L"settings.json") &&
+         !fs::exists(options.installRoot / L"fetcher-tester-tools.json")))) {
+        try {
+            webview::webview window(options.debug, nullptr);
+            window.set_title("Fetcher Launcher");
+            SetLauncherWindowIcon(window);
+            window.set_size(1120, 760, WEBVIEW_HINT_NONE);
+            const fs::path defaultRoot = LR"(C:\Fetcher Simulator)";
+            window.init("window.fetcherFirstRun = " + fetcher::Json(fetcher::utf8(defaultRoot.wstring())).dump() + ";");
+            window.bind("fetcherPickPath", [&window](const std::string &) {
+                IFileDialog *raw = nullptr;
+                if (FAILED(CoCreateInstance(CLSID_FileOpenDialog, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&raw))))
+                    return fetcher::Json("").dump();
+                std::unique_ptr<IFileDialog, void(*)(IFileDialog*)> dialog(raw, [](IFileDialog *p){ p->Release(); });
+                DWORD flags = 0;
+                dialog->GetOptions(&flags);
+                dialog->SetOptions(flags | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
+                const auto owner = window.window();
+                if (FAILED(dialog->Show(owner.ok() ? static_cast<HWND>(owner.value()) : nullptr)))
+                    return fetcher::Json("").dump();
+                IShellItem *item = nullptr;
+                if (FAILED(dialog->GetResult(&item))) return fetcher::Json("").dump();
+                PWSTR path = nullptr;
+                const auto result = item->GetDisplayName(SIGDN_FILESYSPATH, &path);
+                item->Release();
+                if (FAILED(result)) return fetcher::Json("").dump();
+                auto selected = fetcher::utf8(path);
+                CoTaskMemFree(path);
+                return fetcher::Json(selected).dump();
+            });
+            window.bind("fetcherCancelInstall", [&window](const std::string &) {
+                window.dispatch([&window]{ window.terminate(); });
+                return fetcher::Json(true).dump();
+            });
+            window.bind("fetcherConfirmInstall", [&](const std::string &arguments) {
+                try {
+                    auto selected = fs::path(fetcher::wide(fetcher::Json::parse(arguments).at(0).get<std::string>()));
+                    if (!selected.is_absolute() || selected == selected.root_path())
+                        throw std::runtime_error("Choose an absolute dedicated installation folder.");
+                    selected = selected.lexically_normal();
+                    fetcher::noLinks(selected);
+                    if (fs::exists(selected) && (!fs::is_directory(selected) ||
+                        (!fs::is_empty(selected) && !fs::exists(selected / L"FetcherLauncher.exe") &&
+                         !fs::exists(selected / L"openmw.exe"))))
+                        throw std::runtime_error("Choose an empty folder or an existing Fetcher installation.");
+                    fs::create_directories(selected);
+                    const auto destination = selected / L"FetcherLauncher.exe";
+                    fetcher::noLinks(destination);
+                    if (!fs::exists(destination)) fs::copy_file(GetExecutablePath(), destination);
+                    std::vector<std::wstring> args{L"--install-root", selected.wstring()};
+                    if (options.noSelfUpdate) args.push_back(L"--no-self-update");
+                    if (options.debug) args.push_back(L"--debug");
+                    fetcher::launch(GetExecutablePath(), args, selected);
+                    window.dispatch([&window]{ window.terminate(); });
+                    return fetcher::Json{{"ok", true}}.dump();
+                } catch (const std::exception &e) {
+                    return fetcher::Json{{"ok", false}, {"error", e.what()}}.dump();
+                }
+            });
+            window.navigate(PathToFileUrl(EmbeddedUi(GetExecutablePath())));
+            window.run();
+            return 0;
+        } catch (const std::exception &e) {
+            MessageBoxW(nullptr, fetcher::wide(e.what()).c_str(), L"Fetcher Launcher", MB_OK | MB_ICONERROR);
+            return 1;
+        }
+    }
     // Browser callbacks bypass the worker/update lock and never open another launcher window.
     if (!options.umoNxm.empty()) {
         const auto callbackResult = options.installRoot / "_fetcher_launcher" / "umo" / "callback-result.json";
@@ -774,7 +888,18 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
     fetcher::allowLocalFixtures(options.allowLocalFixtures && !options.requestFile.empty());
     if (!options.nexusFixture.empty()) fetcher::nexusFixtureUrl(options.nexusFixture);
     const fs::path executablePath = GetExecutablePath();
-    const fs::path uiPath = FindUiFile(executablePath);
+    fs::path uiPath;
+    if (options.requestFile.empty() && !options.runUpdater) {
+        try {
+            uiPath = EmbeddedUi(executablePath);
+        } catch (const std::exception &e) {
+            if (!options.logFile.empty())
+                fetcher::writeAtomic(options.logFile, fetcher::Json{{"error", e.what()}}.dump());
+            else
+                MessageBoxW(nullptr, fetcher::wide(e.what()).c_str(), L"Fetcher Launcher", MB_OK | MB_ICONERROR);
+            return 1;
+        }
+    }
     if (options.uiSmokeTest && options.logFile.empty())
         return 2;
     if (options.uiSmokeTest && uiPath.empty()) {

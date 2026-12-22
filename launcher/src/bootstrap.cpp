@@ -97,7 +97,11 @@ Json bootstrapInstall(const fs::path &directory, const Log &log, const std::stri
         try {
             extractZip(archive, stage);
             if (tools) {
-                inventoryContains(stage, "fetcher-tester-tools.json",
+                if (readJson(stage / "fetcher-tester-tools.json").value("launcherEmbeddedUi", false))
+                    inventoryContains(stage, "fetcher-tester-tools.json",
+                                      {"fetcherlauncher.exe", "fetcher-update-channel.json"});
+                else
+                    inventoryContains(stage, "fetcher-tester-tools.json",
                                   {"fetcherlauncher.exe", "ui/index.html",
                                    "fetcherlauncher-third-party-notices.txt",
                                    "ui/assets/fetcher-float.gif",

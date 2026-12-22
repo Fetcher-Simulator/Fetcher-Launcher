@@ -61,12 +61,9 @@ target_include_directories(fetcher-native PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/g
 target_compile_definitions(fetcher-native PUBLIC UNICODE _UNICODE NOMINMAX)
 target_link_libraries(fetcher-native PUBLIC nlohmann_json::nlohmann_json miniz archive_static winhttp bcrypt shell32 crypt32 ws2_32 xmllite shlwapi iphlpapi)
 
-add_executable(FetcherSetup WIN32 src/bootstrap_main.cpp resources/FetcherLauncher.rc)
-target_link_libraries(FetcherSetup PRIVATE fetcher-native ole32 uuid)
-target_include_directories(FetcherSetup PRIVATE resources)
-
 add_executable(FetcherLauncher WIN32
     src/main.cpp
+    src/bootstrap_main.cpp
     resources/FetcherLauncher.rc
 )
 
@@ -95,7 +92,17 @@ endif()
 enable_testing()
 file(READ "${CMAKE_CURRENT_SOURCE_DIR}/migrations/trtd-legacy-v1.json" FETCHER_LEGACY_INVENTORY)
 configure_file(ui/index.html "${CMAKE_CURRENT_BINARY_DIR}/generated-ui/index.html" @ONLY)
-configure_file("${CMAKE_CURRENT_BINARY_DIR}/generated-ui/index.html" "${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/ui/index.html" COPYONLY)
+configure_file(resources/EmbeddedPayload.rc.in "${CMAKE_CURRENT_BINARY_DIR}/generated/EmbeddedPayload.rc" @ONLY)
+target_sources(FetcherLauncher PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/generated/EmbeddedPayload.rc")
+set_property(SOURCE "${CMAKE_CURRENT_BINARY_DIR}/generated/EmbeddedPayload.rc" APPEND PROPERTY OBJECT_DEPENDS
+    "${CMAKE_CURRENT_BINARY_DIR}/generated-ui/index.html"
+    "${CMAKE_CURRENT_SOURCE_DIR}/ui/assets/fetcher-float.gif"
+    "${CMAKE_CURRENT_SOURCE_DIR}/ui/assets/fetcher-float-right.gif"
+    "${CMAKE_CURRENT_SOURCE_DIR}/ui/assets/potm2504a.jpg"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../release-root/fetcher-update-channel.json"
+    "${CMAKE_CURRENT_SOURCE_DIR}/../release-root/fetcher-client-protection-policy.json"
+    "${CMAKE_CURRENT_SOURCE_DIR}/THIRD_PARTY_NOTICES.txt"
+)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS migrations/trtd-legacy-v1.json)
 add_executable(fetcher-launch-fixture tests/launch_fixture.cpp)
 target_link_libraries(fetcher-launch-fixture PRIVATE nlohmann_json::nlohmann_json)
@@ -103,7 +110,8 @@ add_executable(fetcher-umo-registry-fixture tests/umo_registry_fixture.cpp)
 target_link_libraries(fetcher-umo-registry-fixture PRIVATE fetcher-native)
 add_executable(fetcher-native-tests tests/native_tests.cpp)
 target_link_libraries(fetcher-native-tests PRIVATE fetcher-native)
-add_dependencies(fetcher-native-tests fetcher-launch-fixture)
+add_dependencies(fetcher-native-tests fetcher-launch-fixture FetcherLauncher)
+target_compile_definitions(fetcher-native-tests PRIVATE FETCHER_LAUNCHER_FIXTURE="$<TARGET_FILE:FetcherLauncher>")
 target_compile_definitions(fetcher-native-tests PRIVATE FETCHER_ARCHIVE_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/../tests/fixtures/archives")
 add_test(NAME fetcher-native COMMAND fetcher-native-tests)
 add_executable(fetcher-fomod-tests tests/fomod_tests.cpp)
@@ -126,24 +134,3 @@ add_test(NAME fetcher-storage COMMAND fetcher-storage-tests)
 add_executable(fetcher-migration-tests tests/migration_tests.cpp)
 target_link_libraries(fetcher-migration-tests PRIVATE fetcher-native)
 add_test(NAME fetcher-migration COMMAND fetcher-migration-tests)
-
-add_custom_command(TARGET FetcherLauncher POST_BUILD
-    COMMAND "${CMAKE_COMMAND}" -E make_directory
-        "$<TARGET_FILE_DIR:FetcherLauncher>/ui/assets"
-    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-        "${CMAKE_CURRENT_BINARY_DIR}/generated-ui/index.html"
-        "$<TARGET_FILE_DIR:FetcherLauncher>/ui/index.html"
-    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-        "${CMAKE_CURRENT_SOURCE_DIR}/ui/assets/fetcher-float.gif"
-        "$<TARGET_FILE_DIR:FetcherLauncher>/ui/assets/fetcher-float.gif"
-    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-        "${CMAKE_CURRENT_SOURCE_DIR}/ui/assets/fetcher-float-right.gif"
-        "$<TARGET_FILE_DIR:FetcherLauncher>/ui/assets/fetcher-float-right.gif"
-    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-        "${CMAKE_CURRENT_SOURCE_DIR}/ui/assets/potm2504a.jpg"
-        "$<TARGET_FILE_DIR:FetcherLauncher>/ui/assets/potm2504a.jpg"
-    COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-        "${CMAKE_CURRENT_SOURCE_DIR}/THIRD_PARTY_NOTICES.txt"
-        "$<TARGET_FILE_DIR:FetcherLauncher>/FetcherLauncher-THIRD-PARTY-NOTICES.txt"
-    COMMENT "Copying Fetcher Launcher UI, animation assets, and notices"
-)

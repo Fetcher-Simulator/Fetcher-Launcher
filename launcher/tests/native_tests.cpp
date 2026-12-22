@@ -170,7 +170,7 @@ void connectionTests(const fs::path &root) {
     const auto hash = textSha256("test release");
     const auto commit = std::string(40, 'c');
     auto release = hash;
-    auto cache = managed / "packages" / hash;
+    auto cache = managed / "staging" / ("update-" + hash);
     fs::create_directories(cache);
     fs::copy_file(recorder, cache / "openmw.exe");
     Json files = Json::array({{{"path", "openmw.exe"}, {"size", fs::file_size(recorder)}, {"sha256", sha256(recorder)}}});
@@ -178,6 +178,8 @@ void connectionTests(const fs::path &root) {
     writeAtomic(inventory, Json{{"schemaVersion", 1}, {"clientCommit", commit}, {"files", files}}.dump());
     files.push_back({{"path", "fetcher-client-files.json"}, {"size", fs::file_size(inventory)}, {"sha256", sha256(inventory)}});
     writeAtomic(cache / ".fetcher-package.json", Json{{"sha256", hash}, {"files", files}}.dump());
+    const auto retryFixture = managed / "test-update-fixture";
+    fs::copy(cache, retryFixture, fs::copy_options::recursive);
     writeAtomic(install / "mp-keys/marker", "preserved");
     Json server = {{"host", "127.0.0.1"}, {"port", 25567}, {"name", "Local"}, {"current_players", 0},
                    {"max_players", 16}, {"protocol_version", 27}};
@@ -219,6 +221,7 @@ void connectionTests(const fs::path &root) {
     release = hash;
     review();
     approve();
+    check(!fs::exists(cache), "successful client update discards extracted payload");
     app.command(direct);
     auto args = arguments();
     check(args.count("--mp-account=Fixture") && args.count("--mp-character=Test") &&
@@ -231,7 +234,9 @@ void connectionTests(const fs::path &root) {
     damaged.back() ^= 1;
     writeAtomic(install / "openmw.exe", damaged);
     check(review() == 1, "same-size corruption detected before joining");
+    fs::copy(retryFixture, cache, fs::copy_options::recursive);
     approve();
+    check(!fs::exists(cache), "successful repair discards extracted payload");
     check(sha256(install / "openmw.exe") == sha256(recorder) && review() == 0, "client repaired once");
     direct["promptForLogin"] = true;
     app.command(direct);
@@ -383,6 +388,15 @@ void runtimeTests(const fs::path &root) {
     value.erase("launcherRestartHandshake");
     writeAtomic(install / "fetcher-tester-tools.json", value.dump());
     check(!stageLauncherRuntime(install, root / "legacy-runtime-stage"), "older inventories select legacy GUI startup acknowledgement");
+    auto embedded = launcherRuntime(install / "FetcherLauncher.exe", {});
+    value = {{"schemaVersion", 1}, {"launcherRestartHandshake", 1}, {"launcherEmbeddedUi", true},
+             {"files", Json::array({{{"path", "FetcherLauncher.exe"}, {"size", embedded.at("FetcherLauncher.exe").at("size")},
+                                     {"sha256", embedded.at("FetcherLauncher.exe").at("sha256")}}})}};
+    writeAtomic(install / "fetcher-tester-tools.json", value.dump());
+    check(stageLauncherRuntime(install, root / "embedded-runtime-stage"), "embedded runtime stages without external UI");
+    check(!fs::exists(root / "embedded-runtime-stage/ui"), "legacy UI is not staged with embedded runtime");
+    check(launcherRuntime(root / "embedded-runtime-stage/FetcherLauncher.exe", {}) == embedded,
+          "embedded runtime stages exact verified executable");
 }
 void discoveryTests(const fs::path &root) {
     Json raw = {{"id", "owner-name"}, {"name", "Community"}, {"version", "1"},
@@ -783,6 +797,20 @@ int main() {
         check(read(install / "FetcherLauncher.exe") == "native launcher" &&
                   read(install / "openmw.exe") == "new client",
               "native launcher/tools update preserves game client");
+        fs::copy_file(fs::path(FETCHER_LAUNCHER_FIXTURE), install / "FetcherLauncher.exe", fs::copy_options::overwrite_existing);
+        const auto standaloneHash = sha256(install / "FetcherLauncher.exe");
+        writeAtomic(tools / "fetcher-canonical-fallbacks.cfg", "updated tools");
+        toolsInventory["files"].push_back({{"path", "fetcher-canonical-fallbacks.cfg"},
+            {"size", fs::file_size(tools / "fetcher-canonical-fallbacks.cfg")},
+            {"sha256", sha256(tools / "fetcher-canonical-fallbacks.cfg")}});
+        writeAtomic(tools / "fetcher-tester-tools.json", toolsInventory.dump());
+        Backend::installTools(install, tools);
+        check(sha256(install / "FetcherLauncher.exe") == standaloneHash &&
+              read(install / "fetcher-canonical-fallbacks.cfg") == "updated tools",
+              "legacy tools update preserves standalone launcher while installing other tools");
+        check(stageLauncherRuntime(install, root / "preserved-launcher-stage"),
+              "effective inventory verifies preserved launcher");
+        check(!fs::exists(root / "preserved-launcher-stage/ui"), "preserved launcher stages without legacy UI");
         writeAtomic(tools / "openmw.exe", "wrong owner");
         toolsInventory["files"].push_back({{"path", "openmw.exe"},
                                            {"size", fs::file_size(tools / "openmw.exe")},
@@ -833,7 +861,7 @@ int main() {
             catch (const std::exception& error) { refusedInventory = std::string(error.what()).find("inventory is modified") != std::string::npos; }
             check(refusedInventory, "embedded legacy metadata must match the launcher's pinned inventory hash");
             auto hash = textSha256("cached-tools-archive");
-            auto cache = blocked / "_fetcher_launcher/packages" / hash;
+            auto cache = blocked / "_fetcher_launcher/staging" / ("update-" + hash);
             writeAtomic(blocked / "openmw.cfg", "personal configuration");
             writeAtomic(cache / "FetcherLauncher.exe", "updated cached launcher");
             writeAtomic(cache / "ui/index.html", "updated cached UI");
@@ -857,6 +885,7 @@ int main() {
             auto updated = unavailable.command({{"op", "update"}});
             check(updated["status"]["launcherUpdated"] == true && read(blocked / "FetcherLauncher.exe") == "updated cached launcher",
                   "unavailable server profile does not block a launcher upgrade");
+            check(!fs::exists(cache), "successful tools update discards extracted payload");
             check(read(blocked / "openmw.cfg") == "personal configuration", "self-update fallback preserves the user's configuration");
             rejects([&] { unavailable.command({{"op", "update"}}); }, "current tooling still refuses unavailable server requirements");
         }

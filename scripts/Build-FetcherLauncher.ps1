@@ -63,29 +63,8 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 $launcherExe = Join-Path $BuildDir "bin\FetcherLauncher.exe"
-$launcherUi = Join-Path $BuildDir "bin\ui"
-$launcherNotices = Join-Path $BuildDir "bin\FetcherLauncher-THIRD-PARTY-NOTICES.txt"
-$launcherUiAssets = @(
-    (Join-Path $launcherUi "assets\fetcher-float.gif"),
-    (Join-Path $launcherUi "assets\fetcher-float-right.gif"),
-    (Join-Path $launcherUi "assets\potm2504a.jpg")
-)
 if (-not (Test-Path -LiteralPath $launcherExe -PathType Leaf)) {
     throw "Built launcher was not found at: $launcherExe"
-}
-if (-not (Test-Path -LiteralPath (Join-Path $launcherUi "index.html") -PathType Leaf)) {
-    throw "Built launcher UI was not found at: $launcherUi"
-}
-foreach ($launcherUiAsset in $launcherUiAssets) {
-    if (-not (Test-Path -LiteralPath $launcherUiAsset -PathType Leaf)) {
-        throw "Built launcher UI asset was not found at: $launcherUiAsset"
-    }
-    if ((Get-Item -LiteralPath $launcherUiAsset).Length -le 0) {
-        throw "Built launcher UI asset is empty: $launcherUiAsset"
-    }
-}
-if (-not (Test-Path -LiteralPath $launcherNotices -PathType Leaf)) {
-    throw "Built launcher third-party notices were not found at: $launcherNotices"
 }
 
 if (Test-Path -LiteralPath $OutputDir) {
@@ -93,10 +72,8 @@ if (Test-Path -LiteralPath $OutputDir) {
 }
 New-Item -ItemType Directory -Path $OutputDir -Force | Out-Null
 Copy-Item -LiteralPath $launcherExe -Destination (Join-Path $OutputDir "FetcherLauncher.exe") -Force
-Copy-Item -LiteralPath (Join-Path $BuildDir 'bin/FetcherSetup.exe') -Destination (Join-Path $OutputDir 'FetcherSetup.exe') -Force
-Copy-Item -LiteralPath $launcherUi -Destination (Join-Path $OutputDir "ui") -Recurse -Force
-Copy-Item -LiteralPath $launcherNotices `
-    -Destination (Join-Path $OutputDir "FetcherLauncher-THIRD-PARTY-NOTICES.txt") -Force
+
+
 
 Write-Host "Running native C++ backend tests..."
 & ctest --test-dir $BuildDir -C $Configuration --output-on-failure
@@ -115,7 +92,7 @@ if ($LASTEXITCODE -ne 0) { throw "FOMOD integration tests failed." }
 if ($LASTEXITCODE -ne 0) { throw "Native compatibility authoring tests failed." }
 & python (Join-Path $repoRoot 'tests/test_owned_asset_authoring.py')
 if ($LASTEXITCODE -ne 0) { throw "Owned-game asset authoring tests failed." }
-& python (Join-Path $repoRoot 'tests/test_native_bootstrap.py') --setup (Join-Path $OutputDir 'FetcherSetup.exe') --launcher (Join-Path $OutputDir 'FetcherLauncher.exe') --client-fixture (Join-Path $BuildDir 'bin/fetcher-launch-fixture.exe')
+& python (Join-Path $repoRoot 'tests/test_native_bootstrap.py') --setup (Join-Path $OutputDir 'FetcherLauncher.exe') --launcher (Join-Path $OutputDir 'FetcherLauncher.exe') --client-fixture (Join-Path $BuildDir 'bin/fetcher-launch-fixture.exe')
 if ($LASTEXITCODE -ne 0) { throw "Native bootstrap integration tests failed." }
 & python (Join-Path $repoRoot 'tests/test_umo_helper.py') --exe $launcherExe
 if ($LASTEXITCODE -ne 0) { throw "UMO handoff integration tests failed." }

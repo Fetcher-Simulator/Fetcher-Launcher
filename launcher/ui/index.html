@@ -740,6 +740,7 @@ Fetcher native launcher ready.
       <div class="row dialog-actions">
         <button id="cancelUmoInDialog" hidden>Cancel Nexus operation</button>
         <button data-close="requirementsDialog">Cancel</button>
+        <button id="updateRequirementsOnly" hidden>Update</button>
         <button id="installRequirements" class="primary">Download and Set Up</button>
       </div>
     </dialog>
@@ -753,6 +754,15 @@ Fetcher native launcher ready.
       <label><input id="autoEnter" type="checkbox" checked /> Enter the selected character automatically</label>
       <div class="row dialog-actions">
         <button data-close="identityDialog">Cancel</button><button id="saveIdentity" class="primary">Save</button>
+      </div>
+    </dialog>
+    <dialog id="installDialog" aria-labelledby="installTitle">
+      <h2 id="installTitle">Installation directory</h2>
+      <p>Choose where Fetcher Simulator will be installed.</p>
+      <div class="row path-row"><input id="installPath" aria-label="Installation directory" /><button id="browseInstall">Browse.</button></div>
+      <p id="installError" role="status"></p>
+      <div class="row dialog-actions">
+        <button id="cancelInstall">Cancel</button><button id="continueInstall" class="primary">Continue</button>
       </div>
     </dialog>
     <dialog id="gameDialog" aria-labelledby="gameTitle">
@@ -1123,6 +1133,7 @@ Fetcher native launcher ready.
         applyTheme(state.theme);
         $("restartLauncher").hidden = !state.restartRequired;
         $("installRequirements").disabled = busy || !!requirementsAction?.server?.incompatible;
+        $("updateRequirementsOnly").disabled = busy || !!requirementsAction?.server?.incompatible;
         const p = state.profiles.find((p) => p.id === state.selectedProfile);
         if (!directInitialized) {
           $("host").value = state.host || "";
@@ -1332,6 +1343,8 @@ Fetcher native launcher ready.
           (mode === "update" ? "Update " : "Required Mods for ") + requirementsAction.server.name;
         $("installRequirements").textContent = mode === "install" ? "Download and Set Up" : "Update and join";
         $("installRequirements").disabled = !!requirementsAction.server?.incompatible;
+        $("updateRequirementsOnly").hidden = mode === "install";
+        $("updateRequirementsOnly").disabled = !!requirementsAction.server?.incompatible;
         const list = element("ul");
         list.className = "download-list";
         let total = 0, unknown = false;
@@ -1380,23 +1393,25 @@ Fetcher native launcher ready.
       document.addEventListener("keydown", (event) => {
         if (event.key === "Escape" && document.body.classList.contains("rocket-view")) setRocketView(false);
       });
-      $("installRequirements").onclick = () => {
+      function applyRequirements(join) {
         const review = requirementsAction;
         const digest = state.serverDetails.digest;
         $("requirementsDialog").close();
         requirementsAction = null;
         if (review.mode === "client") {
-          resumeJoin = review.join;
-          action("updateEngine", { resume: { op: resumeJoin.op, ...resumeJoin.values } });
+          resumeJoin = join ? review.join : null;
+          action("updateEngine", resumeJoin ? { resume: { op: resumeJoin.op, ...resumeJoin.values } } : {});
           return;
         }
         withGameFolder(() => {
           installingServer = addressFor(review.server);
           const values = endpointFor(review.server);
-          resumeJoin = review.mode === "update" ? { op: "joinServer", values } : null;
+          resumeJoin = join && review.mode === "update" ? { op: "joinServer", values } : null;
           action("installServer", { ...values, digest, resume: resumeJoin && { op: "joinServer", ...values } });
         });
-      };
+      }
+      $("installRequirements").onclick = () => applyRequirements(true);
+      $("updateRequirementsOnly").onclick = () => applyRequirements(false);
       $("directSettings").onclick = () => {
         const target = validDirectEndpoint();
         if (target) editIdentity(target);
@@ -1500,6 +1515,24 @@ Fetcher native launcher ready.
         }
       };
       try {
+        if (window.fetcherFirstRun) {
+          $("installPath").value = window.fetcherFirstRun;
+          $("browseInstall").onclick = () => pick("folder", "installPath");
+          $("cancelInstall").onclick = () => window.fetcherCancelInstall();
+          $("installDialog").addEventListener("cancel", (e) => {
+            e.preventDefault();
+            window.fetcherCancelInstall();
+          });
+          $("continueInstall").onclick = async () => {
+            $("continueInstall").disabled = true;
+            try {
+              const result = await window.fetcherConfirmInstall($("installPath").value.trim());
+              if (!result.ok) $("installError").textContent = result.error;
+            } catch (e) { $("installError").textContent = String(e); }
+            finally { $("continueInstall").disabled = false; }
+          };
+          $("installDialog").showModal();
+        } else {
         state = await window.fetcherGetStatus();
         render();
         restartJoin = (await window.fetcherUiReady?.())?.resume;
@@ -1733,6 +1766,7 @@ Fetcher native launcher ready.
         } else {
           await action("startup");
           setInterval(refreshServers, 30000);
+        }
         }
       } catch (e) {
         notice("Native launcher bridge unavailable: " + e);

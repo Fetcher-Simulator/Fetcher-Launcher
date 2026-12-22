@@ -16,7 +16,7 @@ Download the complete client ZIP (includes FetcherLauncher.exe):
 6. Use the gear to save an account and character for that server, or select Join for in-game login.
 
 Morrowind with Tribunal and Bloodmoon is required. The Setup wizard is optional.
-FetcherSetup.exe is an alternative downloader for the same client and tools.
+FetcherLauncher.exe is also the standalone installer for the client and tools.
 
 Updating an existing install
 ----------------------------

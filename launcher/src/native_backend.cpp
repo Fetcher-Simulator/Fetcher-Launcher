@@ -9,6 +9,7 @@
 #include "server_ping.hpp"
 #include "legacy_migration.hpp"
 #include <windows.h>
+#include "../resources/resource.h"
 
 #include <algorithm>
 #include <chrono>
@@ -215,8 +216,19 @@ std::vector<std::string> masters(const fs::path &p) {
     }
     return out;
 }
+Json embeddedDefault(int id, Json fallback) {
+    const auto resource = FindResourceW(nullptr, MAKEINTRESOURCEW(id), MAKEINTRESOURCEW(10));
+    if (!resource) return fallback; // Native test binaries and legacy setup do not embed launcher resources.
+    const auto loaded = LoadResource(nullptr, resource);
+    const auto data = loaded ? static_cast<const char*>(LockResource(loaded)) : nullptr;
+    const auto size = SizeofResource(nullptr, resource);
+    need(data && size, "Embedded configuration is unreadable.");
+    return parseJson(std::string(data, size));
+}
 Json clientChannel(const fs::path &root) {
-    return optional(root / "fetcher-update-channel.json",
+    const auto path = root / "fetcher-update-channel.json";
+    if (fs::exists(path)) return readJson(path);
+    return embeddedDefault(IDR_CHANNEL,
                     {{"clientRepository", "Fetcher-Simulator/Fetcher-Simulator"},
                      {"clientReleaseTag", "Fetcher-Simulator-Experimental"},
                      {"clientAssetName", "fetcher-simulator.zip"}});
@@ -451,7 +463,6 @@ Json Backend::state() const {
         {"nexusKeySaved", fs::is_regular_file(mManaged / "nexus-key.bin")},
         {"nexusProvider", mSettings.value("nexusProvider", "umo")},
         {"umo", umoStatus(mRoot)},
-        {"updateBackups", listInstallBackups(mRoot)},
         {"canRollbackProfile", fs::is_regular_file(mManaged / "profiles" / id(current.at("id")) /
                                                    "previous-profile.json")}};
 }
@@ -693,10 +704,29 @@ Progress Backend::updateProgress(std::string_view phase) {
         }
     };
 }
+void Backend::discardUpdatePayload(const fs::path &stage, const Json &reference) {
+    try {
+        removeManaged(mManaged / "staging", stage);
+        auto archive = mManaged / "staging" / ("update-" + reference.at("sha256").get<std::string>() + ".zip");
+        noLinks(archive);
+        fs::remove(archive);
+        auto resolver = [this](const Json &d) { return resolve(d); };
+        auto plan = scanUnusedCache(mRoot, resolver, true);
+        if (plan.value("canClean", false)) {
+            auto removed = cleanUnusedCache(mRoot, plan.at("token"), resolver, true);
+            if (mLog) mLog("Removed obsolete verified engine/tools cache entries: " +
+                           std::to_string(removed.at("removedEntries").get<unsigned>()) + "\n");
+        }
+    } catch (const std::exception &e) {
+        if (mLog) mLog(std::string("Update installed; temporary payload cleanup failed: ") + e.what() + "\n");
+    }
+}
 fs::path Backend::package(const Json &definition, bool repair, bool reportUpdate) {
     auto ref = resolve(definition);
     auto hash = ref.at("sha256").get<std::string>();
-    auto dest = longPath(mManaged / "packages" / hash);
+    // Engine and tools updates are copied into the installation, not mounted as data.
+    const auto cacheRoot = mManaged / (reportUpdate ? "staging" : "packages");
+    auto dest = longPath(cacheRoot / (reportUpdate ? "update-" + hash : hash));
     noLinks(dest);
     auto receipt = readPackageReceipt(dest);
     if (!repair && receipt.value("sha256", "") == hash &&
@@ -706,7 +736,8 @@ fs::path Backend::package(const Json &definition, bool repair, bool reportUpdate
              "Cached archive does not match its declared format.");
         return dest;
     }
-    auto archive = mManaged / "downloads" / (hash + ".zip");
+    auto archive = reportUpdate ? mManaged / "staging" / ("update-" + hash + ".zip")
+                                : mManaged / "downloads" / (hash + ".zip");
     if (!fs::is_regular_file(archive) || sha256(archive) != hash) {
         if (ref.contains("nexus")) {
             if (mSettings.value("nexusProvider", "umo") == "umo") {
@@ -756,7 +787,7 @@ fs::path Backend::package(const Json &definition, bool repair, bool reportUpdate
         writeAtomic(stage / ".fetcher-package.json",
                     Json{{"sha256", hash}, {"archiveFormat", kind}, {"files", records}}.dump(2));
         if (fs::exists(dest))
-            removeManaged(mManaged / "packages", dest);
+            removeManaged(cacheRoot, dest);
         fs::create_directories(dest.parent_path());
         fs::rename(stage, dest);
     } catch (...) {
@@ -1044,6 +1075,7 @@ Json Backend::check(bool repair, bool install, bool toolsOnly, bool engineOnly) 
                 auto stage = package(toolsRef, false, true);
                 installTools(mRoot, stage, updateProgress("install"));
                 writeAtomic(mManaged / "tools.json", toolsRef.dump(2));
+                discardUpdatePayload(stage, toolsRef);
                 toolsCurrent = true;
                 toolsInstalled = true;
                 if (mLog)
@@ -1086,9 +1118,10 @@ Json Backend::check(bool repair, bool install, bool toolsOnly, bool engineOnly) 
         if (install) {
             approved(client);
             auto stage = package(ref, false, true);
-            installClient(mRoot, stage, optional(mRoot / "fetcher-client-protection-policy.json"),
+            installClient(mRoot, stage, (fs::exists(mRoot / "fetcher-client-protection-policy.json") ? readJson(mRoot / "fetcher-client-protection-policy.json") : embeddedDefault(IDR_POLICY, Json::object())),
                           updateProgress("install"));
             writeAtomic(mManaged / "client.json", ref.dump(2));
+            discardUpdatePayload(stage, ref);
             clientCurrent = true;
         }
         if (!clientCurrent)
@@ -1362,12 +1395,6 @@ Json Backend::command(const Json &q) {
         const auto listed = serverFor(host, port);
         const bool password = listed.is_object() && listed.value("passwordProtected", Json()) == true;
         launchClient(q, {}, password || q.value("promptForLogin", false));
-        return state();
-    }
-    if (op == "rollbackUpdate") {
-        restoreInstallBackup(mRoot, q.at("id"));
-        mStatus = {{"status", "restored"},
-                   {"message", "Update restored. Reopen the launcher before continuing."}};
         return state();
     }
     if (op == "refreshServers") {

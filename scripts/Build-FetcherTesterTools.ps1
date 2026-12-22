@@ -3,7 +3,8 @@ param(
     [string] $SourceDir = "",
     [Parameter(Mandatory = $true)][string] $OutputDir,
     [string] $LauncherDir = "",
-    [string] $SourceCommit = ""
+    [string] $SourceCommit = "",
+    [switch] $LegacyRestartBridge
 )
 
 $ErrorActionPreference = "Stop"
@@ -46,14 +47,7 @@ $releaseRootFiles = @(
     "Update-Fetcher-Simulator.ps1"
 )
 
-$launcherFiles = @(
-    "FetcherLauncher.exe",
-    "FetcherLauncher-THIRD-PARTY-NOTICES.txt",
-    "ui\index.html",
-    "ui\assets\fetcher-float.gif",
-    "ui\assets\fetcher-float-right.gif",
-    "ui\assets\potm2504a.jpg"
-)
+$launcherFiles = @("FetcherLauncher.exe")
 
 if (-not (Test-Path -LiteralPath $SourceDir -PathType Container)) {
     throw "Tester tools source directory was not found: $SourceDir"
@@ -77,6 +71,14 @@ foreach ($relativePath in $launcherFiles) {
         Source = Join-Path $LauncherDir $relativePath
         Destination = $relativePath
     })
+}
+
+if ($LegacyRestartBridge) {
+    $bridgeUi = Join-Path $repositoryRoot 'launcher/ui'
+    foreach ($name in @('index.html','assets/fetcher-float.gif','assets/fetcher-float-right.gif','assets/potm2504a.jpg')) {
+        $payloads.Add([pscustomobject]@{ Source = Join-Path $bridgeUi $name; Destination = "ui/$name" })
+    }
+    $payloads.Add([pscustomobject]@{ Source = Join-Path $repositoryRoot 'launcher/THIRD_PARTY_NOTICES.txt'; Destination = 'FetcherLauncher-THIRD-PARTY-NOTICES.txt' })
 }
 
 $outputPath = [IO.Path]::GetFullPath($OutputDir)
@@ -117,6 +119,7 @@ try {
         schemaVersion = 1
         channel = "fetcher-simulator-test"
         launcherRestartHandshake = 1
+        launcherEmbeddedUi = (-not $LegacyRestartBridge.IsPresent)
         sourceCommit = $SourceCommit.ToLowerInvariant()
         generatedAtUtc = [DateTime]::UtcNow.ToString("o")
         files = @($records | ForEach-Object { $_ })
@@ -134,10 +137,7 @@ try {
         -Destination (Join-Path $outputPath "Setup-Fetcher-Updater.bat") -Force
     Copy-Item -LiteralPath (Join-Path $SourceDir "fetcher-simulator-umo.json") `
         -Destination (Join-Path $outputPath "fetcher-simulator-umo.json") -Force
-    $nativeSetup = Join-Path $LauncherDir 'FetcherSetup.exe'
-    if (Test-Path -LiteralPath $nativeSetup -PathType Leaf) {
-        Copy-Item -LiteralPath $nativeSetup -Destination (Join-Path $outputPath 'FetcherSetup.exe') -Force
-    }
+    Copy-Item -LiteralPath (Join-Path $LauncherDir 'FetcherLauncher.exe') -Destination (Join-Path $outputPath 'FetcherLauncher.exe') -Force
 }
 finally {
     if (Test-Path -LiteralPath $stage -PathType Container) {

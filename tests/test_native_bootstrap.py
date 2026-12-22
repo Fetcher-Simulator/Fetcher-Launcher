@@ -32,7 +32,10 @@ def zipped(files):
 
 def package(files, manifest):
     records = [{'path': name, 'size': len(data), 'sha256': digest(data)} for name, data in files.items()]
-    return zipped({**files, manifest: json.dumps({'schemaVersion': 1, 'files': records}).encode()})
+    metadata = {'schemaVersion': 1, 'files': records}
+    if manifest == 'fetcher-tester-tools.json':
+        metadata.update(launcherEmbeddedUi=True, launcherRestartHandshake=1)
+    return zipped({**files, manifest: json.dumps(metadata).encode()})
 
 
 def plugin():
@@ -75,8 +78,7 @@ def main():
             (game / name).write_bytes(plugin())
         owned = {path.name: path.read_bytes() for path in game.iterdir()}
         tool_files = {name: (launcher.parent / name).read_bytes() for name in [
-            'FetcherLauncher.exe', 'FetcherLauncher-THIRD-PARTY-NOTICES.txt', 'ui/index.html',
-            'ui/assets/fetcher-float.gif', 'ui/assets/fetcher-float-right.gif', 'ui/assets/potm2504a.jpg']}
+            'FetcherLauncher.exe']}
         tool_files['fetcher-update-channel.json'] = json.dumps({'schemaVersion': 1,
             'clientRepository': 'Fetcher-Simulator/Fetcher-Simulator', 'clientReleaseTag': 'Fetcher-Simulator',
             'clientAssetName': 'fetcher-simulator.zip'}).encode()
@@ -250,11 +252,10 @@ def main():
             metadata_modes['tools'] = 'missing-digest'
             install(success=False)
             metadata_modes.clear()
-            for mode in ['bad-hash', 'missing-ui', 'bad-inventory', 'traversal']:
+            for mode in ['bad-hash', 'missing-launcher', 'bad-inventory', 'traversal']:
                 changed = dict(tool_files)
-                changed['ui/index.html'] += ('\n<!-- ' + mode + ' -->').encode()
-                if mode == 'missing-ui':
-                    changed.pop('ui/index.html')
+                if mode == 'missing-launcher':
+                    changed.pop('FetcherLauncher.exe')
                 value = package(changed, 'fetcher-tester-tools.json')
                 if mode == 'bad-inventory':
                     with ZipFile(io.BytesIO(value)) as z:
@@ -291,7 +292,7 @@ def main():
                 assert_files(original | markers)
             archive_bytes['client'] = served_bytes['client'] = client_bytes
             changed = dict(tool_files)
-            changed['ui/index.html'] += b'\n<!-- recovery candidate -->'
+            changed['fetcher-update-channel.json'] += b'\n'
             archive_bytes['tools'] = served_bytes['tools'] = package(changed, 'fetcher-tester-tools.json')
             install(crash=2)
             install()

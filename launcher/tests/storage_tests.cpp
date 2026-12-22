@@ -96,6 +96,22 @@ int main() {
             check(fs::exists(root / "_fetcher_launcher/packages" / kept) && fs::exists(root / "_fetcher_launcher/downloads" / (kept + ".zip")), "current/saved/rollback sources retained");
         check(read(layoutPath / "kept.esp") == "retained derived payload", "unprepared saved recipe retains its layout");
         check(read(root / "Data Files/TamrielRebuilt/manual.esp") == "manual data", "manual legacy TR never removed");
+        auto oldEngine = seed(root, "obsolete-engine");
+        auto unusedMod = seed(root, "unused-mod");
+        auto enginePath = root / "_fetcher_launcher/packages" / oldEngine;
+        auto receipt = readJson(enginePath / ".fetcher-package.json");
+        for (auto name : {"openmw.exe", "fetcher-client-files.json"}) {
+            writeAtomic(enginePath / name, "engine fixture");
+            receipt["files"].push_back({{"path", name}, {"size", fs::file_size(enginePath / name)}, {"sha256", sha256(enginePath / name)}});
+        }
+        writeAtomic(enginePath / ".fetcher-package.json", receipt.dump());
+        auto enginePlan = scanUnusedCache(root, resolver, true);
+        check(enginePlan["candidates"].size() == 2, "automatic cleanup selects only obsolete engine and archive");
+        cleanUnusedCache(root, enginePlan.at("token"), resolver, true);
+        check(!fs::exists(enginePath) && !fs::exists(root / "_fetcher_launcher/downloads" / (oldEngine + ".zip")), "obsolete engine payload and archive removed");
+        check(fs::exists(root / "_fetcher_launcher/packages" / unusedMod), "automatic engine cleanup preserves unused mods");
+        auto modPlan = scanUnusedCache(root, resolver);
+        cleanUnusedCache(root, modPlan.at("token"), resolver);
         auto unknown = seed(root, "extra");
         writeAtomic(root / "_fetcher_launcher/packages" / unknown / "personal.txt", "user file");
         plan = scanUnusedCache(root, resolver);

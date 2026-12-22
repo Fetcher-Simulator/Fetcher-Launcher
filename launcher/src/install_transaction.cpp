@@ -1,5 +1,7 @@
 #include "install_transaction.hpp"
 #include <windows.h>
+#include "../resources/resource.h"
+#include <cstring>
 #include <algorithm>
 #include <chrono>
 #include <regex>
@@ -7,6 +9,20 @@
 namespace fetcher {
 namespace {
 int crashAfter = 0;
+DWORD launcherGeneration(const fs::path &path) {
+    if (!fs::is_regular_file(path)) return 0;
+    noLinks(path);
+    auto module = LoadLibraryExW(path.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+    if (!module) return 0;
+    DWORD generation = 0;
+    auto resource = FindResourceW(module, MAKEINTRESOURCEW(IDR_LAUNCHER_GENERATION), RT_RCDATA);
+    if (resource && SizeofResource(module, resource) == sizeof(generation)) {
+        auto bytes = LockResource(LoadResource(module, resource));
+        if (bytes) std::memcpy(&generation, bytes, sizeof(generation));
+    }
+    FreeLibrary(module);
+    return generation;
+}
 void need(bool ok, const std::string &message) {
     if (!ok)
         throw std::runtime_error(message);
@@ -153,6 +169,15 @@ void fixtureInstallCrashAfter(int files) {
     need(files >= 0 && files <= 100000, "Invalid fixture crash counter.");
     crashAfter = files;
 }
+// Retire a finished journal atomically before deleting its contents. A crash during
+// deletion must never turn a committed transaction into an incomplete one.
+void discardFinishedBackup(const fs::path &backup) {
+    auto retired = backup.parent_path() / (L"retired-" + backup.filename().wstring());
+    noLinks(backup);
+    noLinks(retired);
+    fs::rename(backup, retired);
+    removeManaged(retired.parent_path(), retired);
+}
 Json listInstallBackups(const fs::path &root) {
     Json result = Json::array();
     for (const auto &backup : backups(root)) {
@@ -170,15 +195,28 @@ Json listInstallBackups(const fs::path &root) {
 Json recoverInstallTransactions(const fs::path &root) {
     InstallLock lock(root);
     Json recovered = Json::array();
+    auto directory = longPath(root / "_fetcher_launcher/rollback");
+    noLinks(directory);
+    if (fs::exists(directory)) {
+        for (const auto &entry : fs::directory_iterator(directory)) {
+            auto name = utf8(entry.path().filename().wstring());
+            if (name.rfind("retired-", 0) == 0 && validId(name.substr(8))) {
+                try { removeManaged(directory, entry.path()); } catch (const std::exception &) {}
+            }
+        }
+    }
     for (const auto &backup : backups(root)) {
-        if (!fs::exists(backup / "transaction.json") || fs::exists(backup / "rolled-back.json"))
+        if (!fs::exists(backup / "transaction.json")) continue;
+        if (fs::exists(backup / "rolled-back.json") ||
+            (fs::exists(backup / "complete.json") && !fs::exists(backup / "restoring.json"))) {
+            try { journal(backup); discardFinishedBackup(backup); } catch (const std::exception &) {}
             continue;
-        if (fs::exists(backup / "complete.json") && !fs::exists(backup / "restoring.json"))
-            continue;
+        }
         assertGameStopped(root);
         auto plan = journal(backup);
         restore(root, backup);
         recovered.push_back(plan.at("kind"));
+        try { discardFinishedBackup(backup); } catch (const std::exception &) {}
     }
     return recovered;
 }
@@ -218,6 +256,27 @@ void installTransaction(const fs::path &root, const fs::path &stage, const Json 
                  hashIfFile(stage / rel) == record.at("sha256"),
              "Update inventory hash/size verification failed.");
     }
+    const auto installedGeneration = tools ? launcherGeneration(root / "FetcherLauncher.exe") : 0;
+    const bool preserveLauncher = installedGeneration != 0 &&
+        installedGeneration >= launcherGeneration(stage / "FetcherLauncher.exe");
+    if (preserveLauncher) {
+        auto runtime = [](const Json &record) {
+            auto name = lower(record.at("path"));
+            return name == "fetcherlauncher.exe" || name.rfind("ui/", 0) == 0;
+        };
+        records.erase(std::remove_if(records.begin(), records.end(), runtime), records.end());
+        inventory["files"] = records;
+        const auto exe = root / "FetcherLauncher.exe";
+        inventory["files"].push_back({{"path", "FetcherLauncher.exe"}, {"size", fs::file_size(exe)},
+                                      {"sha256", sha256(exe)}});
+        inventory["launcherEmbeddedUi"] = true;
+        inventory["launcherRestartHandshake"] = 1;
+        for (auto it = names.begin(); it != names.end();) {
+            if (it->rfind("ui/", 0) == 0) it = names.erase(it);
+            else ++it;
+        }
+        names.insert("fetcherlauncher.exe");
+    }
     if (fs::exists(root / manifest)) {
         noLinks(root / manifest);
         auto old = readJson(root / manifest);
@@ -227,6 +286,11 @@ void installTransaction(const fs::path &root, const fs::path &stage, const Json 
             auto name = record.at("path").get<std::string>();
             safeRelative(name);
             if (!names.count(lower(name)) && allowed(name, tools, policy)) {
+                // Retire only verified launcher-owned legacy UI files. Preserve local edits.
+                if (tools && lower(name).rfind("ui/", 0) == 0 &&
+                    fs::exists(root / safeRelative(name)) &&
+                    hashIfFile(root / safeRelative(name)) != record.value("sha256", ""))
+                    continue;
                 records.push_back({{"path", name}, {"sha256", ""}});
                 names.insert(lower(name));
             }
@@ -237,7 +301,8 @@ void installTransaction(const fs::path &root, const fs::path &stage, const Json 
             return lower(record.at("path")) == "fetcher-update-channel.json";
         }), records.end());
     }
-    records.push_back({{"path", manifest}, {"sha256", sha256(stage / manifest)}});
+    const auto effectiveManifest = inventory.dump(2);
+    records.push_back({{"path", manifest}, {"sha256", preserveLauncher ? textSha256(effectiveManifest) : sha256(stage / manifest)}});
     need(records.size() <= 100000, "Update transaction contains too many files.");
     auto stamp = std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
     auto backup = backupPath(root, std::string("tx-") + (tools ? "tools-" : "client-") + stamp);
@@ -271,8 +336,14 @@ void installTransaction(const fs::path &root, const fs::path &stage, const Json 
         for (const auto &record : plan.at("files")) {
             auto rel = safeRelative(record.at("path"));
             auto target = root / rel;
-            if (record.at("after") != "")
-                atomicCopy(stage / rel, target, backup / "work" / std::to_string(index));
+            if (record.at("after") != "") {
+                if (preserveLauncher && rel == fs::path(manifest)) {
+                    auto effective = backup / "effective-inventory.json";
+                    writeAtomic(effective, effectiveManifest);
+                    atomicCopy(effective, target, backup / "work" / std::to_string(index));
+                } else
+                    atomicCopy(stage / rel, target, backup / "work" / std::to_string(index));
+            }
             else if (fs::exists(target)) {
                 noLinks(target);
                 fs::remove(target);
@@ -286,8 +357,10 @@ void installTransaction(const fs::path &root, const fs::path &stage, const Json 
         writeAtomic(backup / "complete.json", "{\"complete\":true}");
     } catch (...) {
         restore(root, backup);
+        try { discardFinishedBackup(backup); } catch (const std::exception &) {}
         throw;
     }
+    try { discardFinishedBackup(backup); } catch (const std::exception &) {}
     if (progress)
         progress(totalSteps, totalSteps);
 }

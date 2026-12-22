@@ -10,6 +10,7 @@ void need(bool value, const char *message) {
 Json launcherRuntime(const fs::path &executable, const fs::path &uiDirectory) {
     std::map<std::string, fs::path> paths;
     paths["FetcherLauncher.exe"] = executable;
+    if (!uiDirectory.empty()) {
     noLinks(uiDirectory);
     need(fs::is_directory(uiDirectory), "Launcher UI directory is missing.");
     for (const auto &entry : fs::recursive_directory_iterator(uiDirectory)) {
@@ -22,6 +23,7 @@ Json launcherRuntime(const fs::path &executable, const fs::path &uiDirectory) {
         }
     }
     need(paths.count("ui/index.html") != 0, "Launcher interface is missing.");
+    }
     Json files = Json::object();
     std::uintmax_t total = 0;
     for (const auto &[name, path] : paths) {
@@ -36,8 +38,9 @@ Json launcherRuntime(const fs::path &executable, const fs::path &uiDirectory) {
     return files;
 }
 bool stageLauncherRuntime(const fs::path &root, const fs::path &stage) {
-    auto runtime = launcherRuntime(root / "FetcherLauncher.exe", root / "ui");
     auto inventory = readJson(root / "fetcher-tester-tools.json");
+    const bool embedded = inventory.value("launcherEmbeddedUi", false);
+    auto runtime = launcherRuntime(root / "FetcherLauncher.exe", embedded ? fs::path{} : root / "ui");
     need(inventory.value("schemaVersion", 0) == 1 && inventory.at("files").is_array() &&
              inventory.at("files").size() <= 100000, "Invalid launcher tools inventory.");
     Json verified = Json::object();
@@ -61,7 +64,7 @@ bool stageLauncherRuntime(const fs::path &root, const fs::path &stage) {
             fs::create_directories((stage / relative).parent_path());
             fs::copy_file(root / relative, stage / relative);
         }
-        need(launcherRuntime(stage / "FetcherLauncher.exe", stage / "ui") == runtime,
+        need(launcherRuntime(stage / "FetcherLauncher.exe", embedded ? fs::path{} : stage / "ui") == runtime,
              "Launcher files changed while preparing restart.");
     } catch (...) {
         removeManaged(stage.parent_path(), stage);
