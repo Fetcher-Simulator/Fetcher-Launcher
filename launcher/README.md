@@ -6,10 +6,7 @@ for the engine setup guide, UMO JSON authoring and automatic publication through
 Windows C++17 backend with the existing WebView2/web-interface approach. The new
 launcher does not run PowerShell for its update/mod-profile actions.
 
-The complete [Fetcher Simulator Experimental client ZIP](https://github.com/Fetcher-Simulator/Fetcher-Simulator/releases/download/Fetcher-Simulator-Experimental/fetcher-simulator.zip)
-includes the launcher and optional Setup wizard. Extract it and open `FetcherLauncher.exe`.
-`FetcherSetup.exe` is an alternative downloader for the same client and tools. The default client
-channel is `Fetcher-Simulator-Experimental`. The native launcher honors an explicit local channel.
+Download the standalone [FetcherLauncher.exe](https://github.com/Fetcher-Simulator/Fetcher-Launcher/releases/latest/download/FetcherLauncher.exe) and run it to choose an installation folder. The launcher downloads the verified game client separately. No separate FetcherSetup.exe or external UI files are required. The default client channel is embedded; explicit local overrides remain supported.
 
 Choose **View Mods** on a compatible server and review its requirements. Select **Download and
 Set Up**, then choose your owned Morrowind folder or Data Files when asked. Use the gear to set
@@ -38,11 +35,11 @@ Implemented:
 - Measured ICMP/TCP host ping and sorting in both browsers; see [PING.md](PING.md).
 - Automatic migration and removal of verified legacy TR/TD folders after preparing current
   replacements; no migration buttons. See [LEGACY-TRTD-MIGRATION.md](LEGACY-TRTD-MIGRATION.md).
-- Public Vanilla surf/truck/Studio profile and separate existing-installation connection route.
+- Public Fetcher Simulator (Fetcher Simulation) surf/truck/Studio profile and separate existing-installation connection route.
 - Automatic master-hosted owner profiles: no player JSON/URL paste, pinned content preparation on
   Join, endpoint/digest validation and retention of existing profile settings. See PROFILE-FORMAT.md.
 - Native WinHTTP release checks/downloads, GitHub SHA-256 validation, native ZIP/7z/RAR extraction, file receipts/cache,
-  client and launcher/tools installation, update mutex and exception rollback with retained backups.
+  independent client and direct executable launcher installation, update mutex and exception rollback with retained backups.
 - Per-server data paths/plugin order, TES3 master dependency checks, optional local mods and isolated configs.
 - Local model/source/license/adaptation records and preserved content-bundle attribution notices.
 - Reviewed server manifests, owner/source isolation, previous-manifest selection and ordinary archive layouts.

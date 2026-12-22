@@ -1,58 +1,42 @@
-# Fetcher Updater
+# Fetcher Launcher
 
-This repository owns the independently released Fetcher Simulator updater and tester tools. Installed filenames and release asset names remain compatible with existing Fetcher Simulator installations.
+Standalone Windows x64 launcher for [Fetcher Simulator](https://github.com/Fetcher-Simulator/Fetcher-Simulator).
 
-## Layout
+## Download and play
 
-- `release-root/` contains the files installed beside `openmw.exe`.
-- `launcher/` contains the Windows C++/WebView launcher with the native backend candidate.
-- `scripts/` contains package, client-inventory, launcher-build, and stable-prerelease publishing scripts.
-- `.github/actions/build-client-inventory/` exposes the pinned inventory generator used by the client repository.
-- `tests/` contains package and installer validation.
-- `.github/workflows/release.yml` builds and replaces the stable prerelease.
+**[Download FetcherLauncher.exe](https://github.com/Fetcher-Simulator/Fetcher-Launcher/releases/latest/download/FetcherLauncher.exe)**
 
-## Build
+1. Run the executable and choose an installation folder.
+2. Allow the launcher to install the verified game client.
+3. Select a server, open **View Mods**, and choose **Download and Set Up**.
+4. Locate your owned Morrowind installation when prompted.
+5. Press **Join** to connect. Required updates are handled before launch.
 
-From PowerShell 7 or Windows PowerShell 5.1:
+Requires Microsoft Edge WebView2 Runtime. Some mods require Nexus account approval through UMO. No separate setup executable, ZIP, batch file or PowerShell installer is needed.
 
-```powershell
-.\scripts\Build-FetcherTesterTools.ps1 `
-  -OutputDir .\release-assets
+## Features
 
-.\tests\Test-Package.ps1 `
-  -ArchivePath .\release-assets\fetcher-tester-tools.zip
+- Native C++17 executable with embedded UI, images and default configuration.
+- Independent client and launcher updates, verified self-replacement and graphical restart.
+- Live server browser, favorites, ping, player counts and direct connect.
+- Server-advertised profiles, pinned UMO downloads, FOMOD selections and generated load orders.
+- Protected personal settings, optional local mods, themes and storage management.
 
-.\tests\Test-ClientInventory.ps1
-```
+The official profile is Fetcher Simulator, with the Fetcher Simulation mode. The retired legacy server and its compatibility patch pipeline are no longer part of the official setup.
 
-The build preserves these public release artifacts:
+## Release architecture
 
-- tag: `fetcher-tester-tools`
-- archive: `fetcher-tester-tools.zip`
-- bootstrap: `Setup-Fetcher-Updater.bat`
-- installer: `Install-Fetcher-Tester-Tools.ps1`
-- UMO list: `fetcher-simulator-umo.json`
+- [Launcher](https://github.com/Fetcher-Simulator/Fetcher-Launcher/releases/tag/fetcher-launcher): FetcherLauncher.exe only.
+- [Game client](https://github.com/Fetcher-Simulator/Fetcher-Simulator/releases/tag/Fetcher-Simulator-Experimental): fetcher-simulator.zip, without launcher or tester tools.
+- Legacy fetcher-tester-tools release: retained solely for older installation migration.
 
-Publishing is intentionally performed only by the GitHub Actions workflow or by an operator who provides `GH_TOKEN`. Local validation does not push tags or create releases.
+Generation 4 supports direct executable updates and same-generation repair. Downloads require SHA-256 verification and advertised size checks. Completed mismatched downloads are discarded and retried once with cache-revalidation headers. Expected and actual hashes and sizes are logged. Transaction journals protect against interrupted installation.
 
-## Release routing
+## Development
 
-The installed updater keeps each release source independent:
+See [build instructions](launcher/README.md), [automatic updates](launcher/AUTO-UPDATES.md), [profile format](launcher/PROFILE-FORMAT.md) and [storage management](launcher/STORAGE.md).
 
-- `ClientRepository` defaults to `Fetcher-Simulator/Fetcher-Simulator`.
-- Tester installations receive `fetcher-update-channel.json`, which routes them to the `Fetcher-Simulator-Experimental` release and `fetcher-simulator.zip` asset. Launcher/tools updates replace older Vehicles/Studio channel files before checking the client. Explicit client repository/tag/asset arguments override the channel file.
-- The normal public `Fetcher-Simulator` release remains available for users who are not participating in the multiplayer vehicle test.
-- Tester tools refresh before client resolution, so a newly installed channel file can redirect the same updater invocation. Installations running the older updater order require one additional updater run for this initial migration.
-- The Fetcher map/client-mod bundle is independently published here as the `openmw-client-mods-mp-clients` prerelease and installed by the tester-tools bootstrap.
-- Hash-gated Lua compatibility deltas for non-Bardcraft UMO mods are packaged with tester tools and owned here. Current records cover installer-level Fashionwind Expanded, Held Light Boost, player-controls, and Ratkinn compatibility; multiplayer Lua overrides such as Devilish Touch of Madness are delivered by the server package layer instead of rewriting third-party mod files. Unknown or locally edited source hashes are refused.
-- `TesterToolsRepository` defaults to `Fetcher-Simulator/Fetcher-Launcher`.
-- Bardcraft and Starwind repositories are required in `fetcher-client-patches.json`.
-
-Legacy updater calls that pass `-Repository` still work: it is an alias for `ClientRepository` only and cannot redirect tester-tools or compatibility-patch downloads.
-
-The updater validates `fetcher-client-files.json` to recognize a managed client installation. A missing or invalid inventory forces one complete client refresh. Tester tools, mods, and compatibility patches remain protected overlays managed here.
-
-Every GitHub download requires the SHA-256 digest supplied by the release API. The installer also rejects unsafe or duplicate archive paths, unsupported manifests, unmanifested payloads, and file hash or size mismatches. The updater preserves mutex locking, receipt/marker verification, and atomic state replacement.
+GitHub Actions builds and validates x64 releases with compiler caching. Validation-only runs and optional legacy bridge publication are supported. Local builds do not publish releases.
 
 ## Hosting a multiplayer server
 
@@ -69,32 +53,6 @@ Players select the server and press Play; they do not paste the JSON. Nexus acco
 approval can still be required. Existing single-player installations do not yet export themselves
 into a complete owner list automatically.
 
-## Native community launcher
-
-The launcher now has a C++17 backend for client/tools updates, verified package downloads,
-server browsing, per-server mod profiles and generated plugin load orders. Its web interface
-is retained and reorganized into Servers, Mods and Updates. It invokes no PowerShell
-for these actions. Profile-aware servers upload their local owner JSON to the master during
-registration, and the launcher discovers it automatically. Players select a server and press
-Play; required content is kept
-separate from optional local mods and the user's main configuration.
-
-The native launcher and combined surf/truck/Studio content are public. Fetcher Vanilla is the
-first live server advertising an automatic profile. The original mod archive and legacy
-connection routes remain available. See [owner setup and security](launcher/PROFILE-FORMAT.md)
-and [live acceptance](launcher/SERVER-PROFILE-DISCOVERY-ACCEPTANCE.md). Manual profile import
-remains optional; converting an existing single-player mod installation into a curated owner
-list is separate future work.
-
-Reviewed server manifests now accept pinned declarative UMO lists, native ZIP/7z/RAR archives and contained
-copy/rename/remove layout operations and server-pinned XML FOMOD selections.
-Nexus API-key downloads and exact-file manual import are implemented; live Nexus account trials,
-advanced FOMOD dependencies/player wizard, plugin-cleaning and the full legacy compatibility pipeline
-remain migration work. Existing script entry points and existing-installation launch mode are preserved.
-
-Build, isolated preview instructions, acceptance evidence and profile format are documented in
-[launcher/README.md](launcher/README.md).
-
 ## Vehicle client-mod bundle
 
 Build a candidate bundle by overlaying the redistributable vehicle runtime files onto the currently published client-mod archive:
@@ -109,10 +67,6 @@ Build a candidate bundle by overlaying the redistributable vehicle runtime files
 
 The builder preserves the surf-map content, adds the vehicle runtime and `FetcherVehicles.omwaddon`, and optionally overlays the manifest-verified Studio meshes, textures and icon. Studio attribution/license/change notices ship under `Data Files/FetcherStudio`; truck credits remain under `Data Files/FetcherVehicles`. The candidate archive is not published automatically.
 
-## Rollback
+## Attribution
 
-Release assets use stable prerelease tags, so rollback means rebuilding a known-good commit and replacing the affected release assets together. Installed users continue launching the same updater BAT file.
-
-Model/source/license/adaptation records are retained locally in
-[docs/content-attribution](docs/content-attribution/README.md) and in the distributed content bundle.
-The general launcher has no Fetcher-specific Credits tab; a content-specific display is a roadmap item.
+See [content attribution](docs/content-attribution/README.md).
