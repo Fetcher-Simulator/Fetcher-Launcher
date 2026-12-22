@@ -22,7 +22,7 @@ struct Options {
     fs::path root, result;
     bool install = false, fixtures = false;
     int crashAfter = 0;
-    std::string tools = toolsReleaseUrl, client;
+    std::string launcher = launcherReleaseUrl, client;
 };
 void options(Options &result) {
     int count = 0;
@@ -48,8 +48,8 @@ void options(Options &result) {
             result.install = true;
         else if (argument == L"--allow-local-fixtures")
             result.fixtures = true;
-        else if (argument == L"--tools-release-url")
-            result.tools = utf8(value());
+        else if (argument == L"--launcher-release-url")
+            result.launcher = utf8(value());
         else if (argument == L"--client-release-url")
             result.client = utf8(value());
         else if (argument == L"--fixture-crash-after")
@@ -62,8 +62,8 @@ void options(Options &result) {
     auto loopback = [](const std::string &url) {
         return std::regex_match(url, std::regex("http://127\\.0\\.0\\.1:[0-9]+/[^?#]*"));
     };
-    if ((result.tools != toolsReleaseUrl || !result.client.empty() || result.crashAfter) &&
-        (!result.fixtures || !loopback(result.tools) || !loopback(result.client)))
+    if ((result.launcher != launcherReleaseUrl || !result.client.empty() || result.crashAfter) &&
+        (!result.fixtures || !loopback(result.launcher) || !loopback(result.client)))
         throw std::runtime_error(
             "Setup endpoint/crash overrides are restricted to explicit loopback tests.");
 }
@@ -284,7 +284,7 @@ int runFetcherBootstrap() {
                     progress << text;
                     progress.flush();
                 }
-            }, args.tools, args.client);
+            }, args.launcher, args.client);
             if (!args.result.empty())
                 writeAtomic(args.result, result.dump(2));
             return 0;

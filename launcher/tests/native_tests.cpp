@@ -87,10 +87,10 @@ void startupTests(const fs::path &root) {
         }
         check(url.rfind("https://api.github.com/repos/", 0) == 0, "startup fetches only release metadata");
         ++releases;
-        auto name = url.find("fetcher-tester-tools") != std::string::npos ? "fetcher-tester-tools.zip" : "fetcher-simulator.zip";
+        auto name = url.find("/Fetcher-Simulator/Fetcher-Launcher/releases/tags/fetcher-launcher") != std::string::npos ? "FetcherLauncher.exe" : "fetcher-simulator.zip";
         const char digest = url.find("/tags/Fetcher-Simulator-Experimental") != std::string::npos ? 'a' : 'b';
         return Json{{"assets", Json::array({{{"name", name}, {"digest", "sha256:" + std::string(64, digest)},
-                                              {"browser_download_url", "https://example.org/download.zip"}}})}}.dump();
+                                              {"size", 1024}, {"browser_download_url", "https://example.org/download.zip"}}})}}.dump();
     };
     Backend backend(install, {}, fetch);
     auto state = backend.command({{"op", "startup"}});
@@ -864,32 +864,34 @@ int main() {
             try { loadLegacyInventory(inert / "ui/index.html"); }
             catch (const std::exception& error) { refusedInventory = std::string(error.what()).find("inventory is modified") != std::string::npos; }
             check(refusedInventory, "embedded legacy metadata must match the launcher's pinned inventory hash");
-            auto hash = textSha256("cached-tools-archive");
-            auto cache = blocked / "_fetcher_launcher/staging" / ("update-" + hash);
+            const auto fixture = fs::path(FETCHER_LAUNCHER_FIXTURE);
+            const auto hash = sha256(fixture);
+            const auto cache = blocked / "_fetcher_launcher/staging/launcher";
             writeAtomic(blocked / "openmw.cfg", "personal configuration");
-            writeAtomic(cache / "FetcherLauncher.exe", "updated cached launcher");
-            writeAtomic(cache / "ui/index.html", "updated cached UI");
-            Json inventory = {{"schemaVersion", 1}, {"files", Json::array()}};
-            for (auto name : {"FetcherLauncher.exe", "ui/index.html"})
-                inventory["files"].push_back({{"path", name}, {"size", fs::file_size(cache / name)}, {"sha256", sha256(cache / name)}});
-            writeAtomic(cache / "fetcher-tester-tools.json", inventory.dump());
-            Json files = inventory["files"];
-            files.push_back({{"path", "fetcher-tester-tools.json"}, {"size", fs::file_size(cache / "fetcher-tester-tools.json")}, {"sha256", sha256(cache / "fetcher-tester-tools.json")}});
-            writeAtomic(cache / ".fetcher-package.json", Json{{"sha256", hash}, {"files", files}}.dump());
+            fs::create_directories(cache);
+            fs::copy_file(fixture, cache / "FetcherLauncher.exe");
+            writeAtomic(blocked / "_fetcher_launcher/tools.json", Json{{"sha256", hash}}.dump());
+            writeAtomic(blocked / "FetcherLauncher.exe", "corrupt despite a current receipt");
             Json profile = {{"id", "unavailable"}, {"name", "Unavailable server"}, {"mode", "managed"},
                             {"host", "example.org"}, {"port", 25565}, {"content", Json::array()},
                             {"packages", Json::array()}, {"_discovered", true}};
             writeAtomic(blocked / "fetcher-launcher-profiles.json", Json{{"schemaVersion", 1}, {"profiles", Json::array({profile})}}.dump());
             writeAtomic(blocked / "_fetcher_launcher/settings.json", Json{{"profile", "unavailable"}, {"host", "example.org"}, {"port", 25565}}.dump());
             Backend unavailable(blocked, {}, [&](const std::string &url, std::uint64_t, bool) {
-                if (url.find("api.github.com/repos/Skooma-Breath/Fetcher-Updater/") != std::string::npos)
-                    return Json{{"assets", Json::array({{{"name", "fetcher-tester-tools.zip"}, {"digest", "sha256:" + hash}, {"browser_download_url", "https://example.org/tools.zip"}}})}}.dump();
+                if (url.find("api.github.com/repos/Fetcher-Simulator/Fetcher-Launcher/releases/tags/fetcher-launcher") != std::string::npos)
+                    return Json{{"assets", Json::array({{{"name", "FetcherLauncher.exe"}, {"size", fs::file_size(fixture)}, {"digest", "sha256:" + hash}, {"browser_download_url", "https://example.org/FetcherLauncher.exe"}}})}}.dump();
                 throw std::runtime_error("Server profile cannot be decoded");
             });
             auto updated = unavailable.command({{"op", "update"}});
-            check(updated["status"]["launcherUpdated"] == true && read(blocked / "FetcherLauncher.exe") == "updated cached launcher",
+            check(updated["status"]["launcherUpdated"] == true && sha256(blocked / "FetcherLauncher.exe") == hash,
                   "unavailable server profile does not block a launcher upgrade");
-            check(!fs::exists(cache), "successful tools update discards extracted payload");
+            check(!fs::exists(cache), "successful launcher update discards staging");
+            check(stageLauncherRuntime(blocked, root / "verified-new-launcher"),
+                  "direct update inventory supports the verified restart handshake");
+            writeAtomic(blocked / "FetcherLauncher.exe", "unexpected replacement");
+            rejects([&] { stageLauncherRuntime(blocked, root / "unverified-new-launcher"); },
+                    "restart refuses a changed direct executable");
+            fs::copy_file(fixture, blocked / "FetcherLauncher.exe", fs::copy_options::overwrite_existing);
             check(read(blocked / "openmw.cfg") == "personal configuration", "self-update fallback preserves the user's configuration");
             rejects([&] { unavailable.command({{"op", "update"}}); }, "current tooling still refuses unavailable server requirements");
         }

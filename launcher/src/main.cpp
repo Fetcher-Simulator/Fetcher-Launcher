@@ -491,15 +491,10 @@ bool StartStagedLauncher(const Options &options, const fs::path &executablePath)
     const fs::path stageRoot = GetLauncherStageBase() / (L"stage-" + std::to_wstring(GetCurrentProcessId()) +
                                                          L"-" + std::to_wstring(ticks));
     const fs::path stagedExecutable = stageRoot / L"FetcherLauncher.exe";
-    const fs::path sourceUiRoot = options.installRoot / L"ui";
-    const fs::path stagedUiRoot = stageRoot / L"ui";
-
     fs::create_directories(stageRoot);
-    fs::copy_file(executablePath, stagedExecutable, fs::copy_options::overwrite_existing);
-    if (fs::exists(sourceUiRoot)) {
-        fs::copy(sourceUiRoot, stagedUiRoot,
-                 fs::copy_options::recursive | fs::copy_options::overwrite_existing);
-    }
+    fs::copy_file(executablePath, stagedExecutable);
+    if (fetcher::sha256(stagedExecutable) != fetcher::sha256(executablePath))
+        throw std::runtime_error("Launcher changed during startup.");
 
     std::wstring commandLine = QuoteArgument(stagedExecutable.wstring()) + L" --staged --install-root " +
                                QuoteArgument(options.installRoot.wstring());
@@ -800,6 +795,9 @@ int WINAPI wWinMain(HINSTANCE, HINSTANCE, PWSTR, int) {
         !options.explicitRoot && (bootstrap ||
         (!fs::exists(options.installRoot / L"openmw.exe") &&
          !fs::exists(options.installRoot / L"_fetcher_launcher" / L"settings.json") &&
+         !fs::exists(options.installRoot / L"fetcher-launcher-profiles.json") &&
+         !fs::exists(options.installRoot / L"fetcher-client-files.json") &&
+         !fs::exists(options.installRoot / L"fetcher-launcher-files.json") &&
          !fs::exists(options.installRoot / L"fetcher-tester-tools.json")))) {
         try {
             webview::webview window(options.debug, nullptr);

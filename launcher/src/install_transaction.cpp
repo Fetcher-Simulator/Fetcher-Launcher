@@ -2,6 +2,7 @@
 #include <windows.h>
 #include "../resources/resource.h"
 #include <cstring>
+#include <fstream>
 #include <algorithm>
 #include <chrono>
 #include <regex>
@@ -26,6 +27,30 @@ DWORD launcherGeneration(const fs::path &path) {
 void need(bool ok, const std::string &message) {
     if (!ok)
         throw std::runtime_error(message);
+}
+void verifyLauncher(const fs::path &path, const Json &release, DWORD minimum) {
+    noLinks(path);
+    need(fs::is_regular_file(path) && fs::file_size(path) == release.at("downloadBytes") &&
+             sha256(path) == release.at("sha256"),
+         "Launcher does not match the GitHub release size and SHA-256.");
+    std::ifstream input(path, std::ios::binary);
+    IMAGE_DOS_HEADER dos{};
+    IMAGE_NT_HEADERS64 pe{};
+    input.read(reinterpret_cast<char *>(&dos), sizeof(dos));
+    need(input && dos.e_magic == IMAGE_DOS_SIGNATURE && dos.e_lfanew >= LONG(sizeof(dos)),
+         "Invalid launcher executable.");
+    input.seekg(dos.e_lfanew);
+    input.read(reinterpret_cast<char *>(&pe), sizeof(pe));
+    need(input && pe.Signature == IMAGE_NT_SIGNATURE &&
+             pe.FileHeader.Machine == IMAGE_FILE_MACHINE_AMD64 &&
+             (pe.FileHeader.Characteristics & IMAGE_FILE_EXECUTABLE_IMAGE) &&
+             !(pe.FileHeader.Characteristics & IMAGE_FILE_DLL) &&
+             pe.OptionalHeader.Magic == IMAGE_NT_OPTIONAL_HDR64_MAGIC &&
+             pe.OptionalHeader.AddressOfEntryPoint != 0,
+         "Launcher requires a Windows x64 executable.");
+    const auto generation = launcherGeneration(path);
+    need(generation >= 4 && generation >= minimum,
+         "Missing or older launcher generation. Refusing to downgrade.");
 }
 bool allowed(const std::string &name, bool tools, const Json &policy) {
     if (!tools)
@@ -57,7 +82,7 @@ bool allowed(const std::string &name, bool tools, const Json &policy) {
                                                 "ui/assets/fetcher-float-right.gif",
                                                 "ui/assets/potm2504a.jpg",
                                                 "fetcher-tester-tools.json"};
-    return names.count(lower(name)) != 0;
+    return lower(name) == launcherInventory || names.count(lower(name)) != 0;
 }
 std::string hashIfFile(const fs::path &path) {
     noLinks(path);
@@ -100,13 +125,16 @@ Json journal(const fs::path &backup) {
     }
     return value;
 }
-void atomicCopy(const fs::path &source, const fs::path &target, const fs::path &temporary) {
+void atomicCopy(const fs::path &source, const fs::path &target, const fs::path &temporary,
+                const std::string &expected = {}) {
     noLinks(source);
     noLinks(target);
     noLinks(temporary);
     fs::create_directories(target.parent_path());
     fs::create_directories(temporary.parent_path());
     fs::copy_file(source, temporary, fs::copy_options::overwrite_existing);
+    if (!expected.empty())
+        need(sha256(temporary) == expected, "Update file changed during installation.");
     need(MoveFileExW(temporary.c_str(), target.c_str(),
                      MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0,
          "Could not replace an update file; close this installation's game/launcher and retry.");
@@ -263,16 +291,29 @@ void restoreInstallBackup(const fs::path &root, const std::string &id) {
          "That update cannot be restored.");
     restore(root, backup);
 }
-void installTransaction(const fs::path &root, const fs::path &stage, const Json &policy,
-                        bool tools, const Progress &progress, bool preserveChannel) {
+static void applyTransaction(const fs::path &root, const fs::path &stage, const Json &policy,
+                             bool tools, const Progress &progress, bool preserveChannel,
+                             const Json *release) {
     InstallLock lock(root);
     assertGameStopped(root);
     recoverInstallTransactions(root);
     noLinks(root);
     noLinks(stage);
-    auto manifest = tools ? "fetcher-tester-tools.json" : "fetcher-client-files.json";
-    noLinks(stage / manifest);
-    auto inventory = readJson(stage / manifest);
+    const auto manifest = release ? launcherInventory :
+        (tools ? "fetcher-tester-tools.json" : "fetcher-client-files.json");
+    const auto installedGeneration = tools ? launcherGeneration(root / "FetcherLauncher.exe") : 0;
+    Json inventory;
+    if (release) {
+        // The release, never a staging manifest or local receipt, supplies both expected values.
+        verifyLauncher(stage / "FetcherLauncher.exe", *release, installedGeneration);
+        inventory = {{"schemaVersion", 1}, {"launcherEmbeddedUi", true}, {"launcherRestartHandshake", 1},
+                     {"files", Json::array({{{"path", "FetcherLauncher.exe"},
+                                             {"size", release->at("downloadBytes")},
+                                             {"sha256", release->at("sha256")}}})}};
+    } else {
+        noLinks(stage / manifest);
+        inventory = readJson(stage / manifest);
+    }
     need(inventory.value("schemaVersion", 0) == 1 && inventory.at("files").is_array() &&
              !inventory.at("files").empty() && inventory.at("files").size() <= 100000,
          "Invalid update inventory.");
@@ -284,19 +325,18 @@ void installTransaction(const fs::path &root, const fs::path &stage, const Json 
         auto name = record.at("path").get<std::string>();
         auto rel = safeRelative(name);
         need(lower(name) != manifest && names.insert(lower(name)).second &&
-                 allowed(name, tools, policy),
+                 (release || (lower(name) != launcherInventory && allowed(name, tools, policy))),
              "Update archive contains a protected/duplicate file.");
         need(fs::is_regular_file(stage / rel) &&
                  fs::file_size(stage / rel) == record.at("size").get<std::uintmax_t>() &&
                  hashIfFile(stage / rel) == record.at("sha256"),
              "Update inventory hash/size verification failed.");
     }
-    const auto installedGeneration = tools ? launcherGeneration(root / "FetcherLauncher.exe") : 0;
-    const bool preserveLauncher = installedGeneration != 0 &&
-        installedGeneration >= launcherGeneration(stage / "FetcherLauncher.exe");
-    const bool retireBridgeUi = installedGeneration != 0 && launcherGeneration(stage / "FetcherLauncher.exe") != 0;
-    const bool rewriteInventory = preserveLauncher || retireBridgeUi;
-    if (rewriteInventory) {
+    const auto incoming = tools && !release ? launcherGeneration(stage / "FetcherLauncher.exe") : 0;
+    const bool preserveLauncher = !release && installedGeneration && installedGeneration >= incoming;
+    const bool rewriteBridge = preserveLauncher || (installedGeneration && incoming);
+    const bool rewriteInventory = release || rewriteBridge;
+    if (rewriteBridge) {
         auto runtime = [preserveLauncher](const Json &record) {
             auto name = lower(record.at("path"));
             return (preserveLauncher && name == "fetcherlauncher.exe") || name.rfind("ui/", 0) == 0;
@@ -316,7 +356,8 @@ void installTransaction(const fs::path &root, const fs::path &stage, const Json 
         }
         names.insert("fetcherlauncher.exe");
     }
-    if (fs::exists(root / manifest)) {
+    // A standalone release never takes ownership of, or retires, prior package files.
+    if (!release && fs::exists(root / manifest)) {
         noLinks(root / manifest);
         auto old = readJson(root / manifest);
         need(old.at("files").is_array() && old.at("files").size() <= 100000,
@@ -324,7 +365,7 @@ void installTransaction(const fs::path &root, const fs::path &stage, const Json 
         for (const auto &record : old.at("files")) {
             auto name = record.at("path").get<std::string>();
             safeRelative(name);
-            if (!names.count(lower(name)) && allowed(name, tools, policy)) {
+            if (lower(name) != launcherInventory && !names.count(lower(name)) && allowed(name, tools, policy)) {
                 // Retire only verified launcher-owned legacy UI files. Preserve local edits.
                 if (tools && lower(name).rfind("ui/", 0) == 0 &&
                     fs::exists(root / safeRelative(name)) &&
@@ -381,7 +422,8 @@ void installTransaction(const fs::path &root, const fs::path &stage, const Json 
                     writeAtomic(effective, effectiveManifest);
                     atomicCopy(effective, target, backup / "work" / std::to_string(index));
                 } else
-                    atomicCopy(stage / rel, target, backup / "work" / std::to_string(index));
+                    atomicCopy(stage / rel, target, backup / "work" / std::to_string(index),
+                               release ? record.at("after").get<std::string>() : "");
             }
             else if (fs::exists(target)) {
                 noLinks(target);
@@ -393,6 +435,8 @@ void installTransaction(const fs::path &root, const fs::path &stage, const Json 
             if (progress)
                 progress(records.size() + index, totalSteps);
         }
+        if (release)
+            verifyLauncher(root / "FetcherLauncher.exe", *release, installedGeneration);
         writeAtomic(backup / "complete.json", "{\"complete\":true}");
     } catch (...) {
         restore(root, backup);
@@ -402,5 +446,49 @@ void installTransaction(const fs::path &root, const fs::path &stage, const Json 
     try { discardFinishedBackup(backup); } catch (const std::exception &) {}
     if (progress)
         progress(totalSteps, totalSteps);
+}
+
+void installTransaction(const fs::path &root, const fs::path &stage, const Json &policy,
+                        bool tools, const Progress &progress, bool preserveChannel) {
+    applyTransaction(root, stage, policy, tools, progress, preserveChannel, nullptr);
+}
+bool currentLauncher(const fs::path &root, const Json &release) {
+    const auto exe = root / "FetcherLauncher.exe";
+    noLinks(exe);
+    if (!fs::is_regular_file(exe) || fs::file_size(exe) != release.at("downloadBytes") ||
+        sha256(exe) != release.at("sha256"))
+        return false;
+    need(launcherGeneration(exe) >= 4, "Release is missing a standalone launcher generation.");
+    return true;
+}
+void installLauncher(const fs::path &root, const Json &release, const Log &log,
+                     const Progress &transfer, const Progress &install) {
+    InstallLock lock(root);
+    assertGameStopped(root);
+    recoverInstallTransactions(root);
+    const auto managed = root / "_fetcher_launcher";
+    const auto stage = managed / "staging" / "launcher";
+    const auto exe = stage / "FetcherLauncher.exe";
+    noLinks(stage);
+    auto cleanup = [&] {
+        for (auto file : {exe, stage / "FetcherLauncher.exe.partial"}) {
+            noLinks(file);
+            if (fs::is_regular_file(file)) fs::remove(file);
+        }
+        if (fs::is_directory(stage) && fs::is_empty(stage)) fs::remove(stage);
+    };
+    try {
+        if (!currentLauncher(root, release)) {
+            download(release.at("url"), exe, release.at("sha256"), log, transfer,
+                     release.at("downloadBytes").get<std::uint64_t>());
+            applyTransaction(root, stage, Json::object(), true, install, false, &release);
+        }
+        need(currentLauncher(root, release), "Expected launcher was not installed.");
+        writeAtomic(managed / "tools.json", release.dump(2));
+    } catch (...) {
+        try { cleanup(); } catch (const std::exception &) {}
+        throw;
+    }
+    cleanup();
 }
 }

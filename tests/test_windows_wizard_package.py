@@ -24,14 +24,13 @@ def powershell(source):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--setup', type=Path, required=True)
-    parser.add_argument('--tools-archive', type=Path, required=True)
     parser.add_argument('--client-archive', type=Path, required=True)
     parser.add_argument('--work-dir', type=Path, required=True)
     options = parser.parse_args()
     work = options.work_dir.resolve()
     work.mkdir(parents=True, exist_ok=False)
     root = work / 'Fresh install with spaces'
-    payloads = {'tools': options.tools_archive.read_bytes(), 'client': options.client_archive.read_bytes()}
+    payloads = {'tools': options.setup.read_bytes(), 'client': options.client_archive.read_bytes()}
     hashes = {name: hashlib.sha256(data).hexdigest() for name, data in payloads.items()}
 
     class Handler(BaseHTTPRequestHandler):
@@ -44,9 +43,9 @@ def main():
                 self.send_error(404)
                 return
             if self.path.startswith('/release/'):
-                name = 'fetcher-tester-tools.zip' if kind == 'tools' else 'fetcher-simulator.zip'
+                name = 'FetcherLauncher.exe' if kind == 'tools' else 'fetcher-simulator.zip'
                 data = json.dumps({'assets': [{'name': name, 'digest': 'sha256:' + hashes[kind],
-                    'browser_download_url': origin + '/archive/' + kind}]}).encode()
+                    'size': len(payloads[kind]), 'browser_download_url': origin + '/archive/' + kind}]}).encode()
             elif self.path.startswith('/archive/'):
                 data = payloads[kind]
             else:
@@ -71,7 +70,7 @@ def main():
         with (work / 'setup-console.log').open('wb') as output:
             process = subprocess.run([str(options.setup.resolve()), '--install', '--install-root', str(root),
                 '--log-file', str(work / 'setup.json'), '--allow-local-fixtures',
-                '--tools-release-url', origin + '/release/tools',
+                '--launcher-release-url', origin + '/release/tools',
                 '--client-release-url', origin + '/release/client'], stdout=output, stderr=subprocess.STDOUT,
                 env=environment, timeout=180)
         result = json.loads((work / 'setup.json').read_text(encoding='utf-8-sig'))

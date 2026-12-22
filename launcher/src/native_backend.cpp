@@ -78,7 +78,8 @@ bool protectedPath(const std::string &path, const Json &policy, bool protectModD
     auto p = lower(path);
     if (p == "openmw.cfg" || p == "settings.cfg" || p == "server.cfg" || p == "playerdata.db" ||
         p == "server-lua-storage.bin" || p == "fetcherlauncher.exe" || p == "fetchersetup.exe" ||
-        p == "fetcher-update-channel.json" || p == "fetcher-tester-tools.json" ||
+        p == launcherInventory || p == "fetcher-client-protection-policy.json" ||
+        p == "fetcher-canonical-fallbacks.cfg" || p == "fetcher-update-channel.json" || p == "fetcher-tester-tools.json" ||
         p == "fetcher-launcher-profiles.json" || p == "fetcher-update-state.json")
         return true;
     for (auto prefix : {"_fetcher_launcher/", "_fetcher_update/", "profiles/", "mp-keys/",
@@ -95,7 +96,7 @@ bool protectedPath(const std::string &path, const Json &policy, bool protectModD
             return true;
     return false;
 }
-bool verifyFiles(const fs::path &root, const Json &records, bool hash, bool tools = false) {
+bool verifyFiles(const fs::path &root, const Json &records, bool hash) {
     if (!records.is_array() || records.empty())
         return false;
     std::set<std::string> seen;
@@ -103,8 +104,6 @@ bool verifyFiles(const fs::path &root, const Json &records, bool hash, bool tool
         auto name = r.at("path").get<std::string>();
         auto p = root / safeRelative(name);
         noLinks(p);
-        if (tools && lower(name) == "fetcher-update-channel.json" && fs::is_regular_file(p))
-            continue; // Operator channel overrides are not a tools integrity failure.
         if (!seen.insert(lower(name)).second || !fs::is_regular_file(p) ||
             fs::file_size(p) != r.at("size").get<std::uintmax_t>() ||
             (hash && sha256(p) != r.at("sha256").get<std::string>()))
@@ -216,23 +215,6 @@ std::vector<std::string> masters(const fs::path &p) {
     }
     return out;
 }
-Json embeddedDefault(int id, Json fallback) {
-    const auto resource = FindResourceW(nullptr, MAKEINTRESOURCEW(id), MAKEINTRESOURCEW(10));
-    if (!resource) return fallback; // Native test binaries and legacy setup do not embed launcher resources.
-    const auto loaded = LoadResource(nullptr, resource);
-    const auto data = loaded ? static_cast<const char*>(LockResource(loaded)) : nullptr;
-    const auto size = SizeofResource(nullptr, resource);
-    need(data && size, "Embedded configuration is unreadable.");
-    return parseJson(std::string(data, size));
-}
-Json clientChannel(const fs::path &root) {
-    const auto path = root / "fetcher-update-channel.json";
-    if (fs::exists(path)) return readJson(path);
-    return embeddedDefault(IDR_CHANNEL,
-                    {{"clientRepository", "Fetcher-Simulator/Fetcher-Simulator"},
-                     {"clientReleaseTag", "Fetcher-Simulator-Experimental"},
-                     {"clientAssetName", "fetcher-simulator.zip"}});
-}
 std::string incompatibility(const Json &channel, const Json &server) {
     if (!server.is_object() || channel.value("clientRepository", "") != "Fetcher-Simulator/Fetcher-Simulator" ||
         channel.value("clientReleaseTag", "") != "Fetcher-Simulator-Experimental" ||
@@ -273,7 +255,7 @@ Json builtinProfiles() {
                                    "public content has not changed."},
                    {"packages",
                     Json::array({{{"id", "fetcher-content"},
-                                  {"url", "https://github.com/Skooma-Breath/Fetcher-Updater/"
+                                  {"url", "https://github.com/Fetcher-Simulator/Fetcher-Launcher/"
                                           "releases/download/openmw-client-mods-mp-clients/"
                                           "openmw-client-mods-studio-candidate.zip"},
                                   {"sha256", "8ad68f4741d08560cb5e6cb7887fc834ca7ad6408847fcf"
@@ -1060,20 +1042,15 @@ Json Backend::check(bool repair, bool install, bool toolsOnly, bool engineOnly) 
         assertGameStopped(mRoot);
     Json reasons = Json::array();
     Json engineUpdates = Json::array();
-    // A freshly extracted portable ZIP has inventories but no local installer receipts.
-    // Require an exact published commit and all file hashes before treating it as current.
-    auto portable = [&](const Json &ref, const Json &inventory, bool tools) {
+    // Portable game packages have no local installer receipt. Verify every file.
+    auto portable = [&](const Json &ref, const Json &inventory) {
         const auto commit = ref.value("commit", "");
-        if (commit.size() != 40 || inventory.value(tools ? "sourceCommit" : "clientCommit", "") != commit)
+        if (commit.size() != 40 || inventory.value("clientCommit", "") != commit)
             return false;
         const auto files = inventory.value("files", Json::array());
-        const auto has = [&](const std::string &name) {
-            return std::any_of(files.begin(), files.end(), [&](const Json &entry) {
-                return entry.value("path", "") == name;
-            });
-        };
-        return (tools ? has("FetcherLauncher.exe") && has("ui/index.html") : has("openmw.exe")) &&
-               verifyFiles(mRoot, files, true, tools);
+        return std::any_of(files.begin(), files.end(), [](const Json &entry) {
+            return entry.value("path", "") == "openmw.exe";
+        }) && verifyFiles(mRoot, files, true);
     };
     auto approved = [&](const Json &definition) {
         if (install && engineOnly)
@@ -1082,46 +1059,33 @@ Json Backend::check(bool repair, bool install, bool toolsOnly, bool engineOnly) 
                                definition) != mServerDetails.at("updates").end(),
                  "Release changed after review. Please review the new update.");
     };
-    Json tools = {{"id", "tools"},
-                  {"repository", "Skooma-Breath/Fetcher-Updater"},
-                  {"releaseTag", "fetcher-tester-tools"},
-                  {"assetName", "fetcher-tester-tools.zip"}};
     bool toolsCurrent = true;
     bool toolsInstalled = false;
     if (!mNoSelfUpdate) {
-        const auto toolsRef = resolve(tools);
-        tools.update(toolsRef);
-        tools["name"] = "Fetcher Launcher and tools";
-        auto toolsState = optional(mManaged / "tools.json");
-        toolsCurrent = toolsState.value("sha256", "") == toolsRef.at("sha256");
-        if (!toolsState.contains("sha256"))
-            toolsCurrent = portable(toolsRef, optional(mRoot / "fetcher-tester-tools.json"), true);
-        else if (toolsCurrent && repair) {
-            auto inventory = optional(mRoot / "fetcher-tester-tools.json");
-            toolsCurrent = verifyFiles(mRoot, inventory.value("files", Json::array()), true, true);
-        }
+        const auto release = launcherAsset(parseJson(mDiscoveryFetch(launcherReleaseUrl, 8 * 1024 * 1024, true)));
+        Json launcher = {{"id", "tools"}, {"name", "Fetcher Launcher"},
+                         {"repository", "Fetcher-Simulator/Fetcher-Launcher"},
+                         {"releaseTag", "fetcher-launcher"}, {"assetName", "FetcherLauncher.exe"}};
+        launcher.update(release);
+        // Includes portable and bridge installs. ZIP receipts cannot attest to an executable.
+        toolsCurrent = currentLauncher(mRoot, release);
         if (!toolsCurrent) {
-            reasons.push_back("Launcher/tools");
+            reasons.push_back("Fetcher Launcher");
             if (install) {
-                approved(tools);
-                auto stage = package(toolsRef, false, true);
-                installTools(mRoot, stage, updateProgress("install"));
-                writeAtomic(mManaged / "tools.json", toolsRef.dump(2));
-                discardUpdatePayload(stage, toolsRef);
+                approved(launcher);
+                installLauncher(mRoot, release, mLog, updateProgress("download"), updateProgress("install"));
                 toolsCurrent = true;
                 toolsInstalled = true;
-                if (mLog)
-                    mLog("Launcher/tools installed. The GUI will restart if its executable or interface changed.\n");
-            }
-            if (!toolsCurrent)
-                engineUpdates.push_back(tools);
+                if (mLog) mLog("Verified Fetcher Launcher installed.\n");
+            } else
+                engineUpdates.push_back(launcher);
         }
     }
     if (toolsOnly) {
         mStatus = {{"status", "profileUnavailable"}, {"upToDate", false},
                    {"launcherUpdated", toolsInstalled},
-                   {"message", toolsInstalled ? "Launcher/tools updated. Reopen before retrying the unavailable server profile."
-                                               : "Launcher/tools are current; the selected server profile is unavailable."}};
+                   {"message", toolsInstalled ? "Launcher updated. Reopen before retrying the unavailable server profile."
+                                               : "Launcher is current; the selected server profile is unavailable."}};
         return mStatus;
     }
     const auto channel = clientChannel(mRoot);
@@ -1144,13 +1108,13 @@ Json Backend::check(bool repair, bool install, bool toolsOnly, bool engineOnly) 
         clientCurrent = verifyFiles(mRoot, inv.value("files", Json::array()), repair || engineOnly);
     }
     else if (!state.contains("sha256") && !previous.contains("assetDigest"))
-        clientCurrent = portable(ref, optional(mRoot / "fetcher-client-files.json"), false);
+        clientCurrent = portable(ref, optional(mRoot / "fetcher-client-files.json"));
     if (!clientCurrent) {
         reasons.push_back("Native client");
         if (install) {
             approved(client);
             auto stage = package(ref, false, true);
-            installClient(mRoot, stage, (fs::exists(mRoot / "fetcher-client-protection-policy.json") ? readJson(mRoot / "fetcher-client-protection-policy.json") : embeddedDefault(IDR_POLICY, Json::object())),
+            installClient(mRoot, stage, clientPolicy(mRoot),
                           updateProgress("install"));
             writeAtomic(mManaged / "client.json", ref.dump(2));
             discardUpdatePayload(stage, ref);

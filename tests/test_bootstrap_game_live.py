@@ -69,8 +69,8 @@ def main():
     owned = {name: digest(game / name) for name in ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm']}
     engine = serving / 'fetcher-simulator.zip'
     records = []
-    paths = [runtime / 'openmw.exe', runtime / 'defaults.bin', *runtime.glob('*.dll')]
-    for directory in ['resources', 'osgPlugins-3.6.5']:
+    paths = [runtime / 'openmw.exe', runtime / 'defaults.bin', runtime / 'openmw-wizard.exe', runtime / 'openmw-iniimporter.exe', runtime / 'qt.conf', *runtime.glob('*.dll')]
+    for directory in ['resources', 'osgPlugins-3.6.5', 'platforms', 'imageformats', 'iconengines']:
         paths.extend(path for path in (runtime / directory).rglob('*') if path.is_file())
     print(f'Packaging {len(paths)} explicit local runtime files...', flush=True)
     with ZipFile(engine, 'w', ZIP_DEFLATED, compresslevel=1) as archive:
@@ -79,9 +79,9 @@ def main():
             archive.write(path, name)
             records.append({'path': name, 'sha256': digest(path), 'size': path.stat().st_size})
         archive.writestr('fetcher-client-files.json', json.dumps({'schemaVersion': 1, 'files': records}))
-    shutil.copyfile(args.tools, serving / 'fetcher-tester-tools.zip')
+    shutil.copyfile(args.setup, serving / 'FetcherLauncher.exe')
     shutil.copyfile(args.bundle, serving / 'content.zip')
-    hashes = {name: digest(serving / name) for name in ['fetcher-tester-tools.zip', 'fetcher-simulator.zip', 'content.zip']}
+    hashes = {name: digest(serving / name) for name in ['FetcherLauncher.exe', 'fetcher-simulator.zip', 'content.zip']}
     requested = []
 
     class Handler(SimpleHTTPRequestHandler):
@@ -94,7 +94,7 @@ def main():
         def do_GET(self):
             requested.append(self.path)
             if self.path.startswith('/release/'):
-                name = 'fetcher-tester-tools.zip' if self.path.endswith('/tools') else 'fetcher-simulator.zip'
+                name = 'FetcherLauncher.exe' if self.path.endswith('/tools') else 'fetcher-simulator.zip'
                 body = json.dumps({'assets': [{'name': name, 'digest': 'sha256:' + hashes[name],
                     'size': (serving / name).stat().st_size, 'browser_download_url': origin + '/' + name}]}).encode()
                 self.send_response(200)
@@ -125,10 +125,10 @@ def main():
         return value
 
     try:
-        print('Installing the complete client into an empty folder using FetcherSetup.exe...', flush=True)
+        print('Installing the complete client into an empty folder using FetcherLauncher.exe...', flush=True)
         setup_result = base / 'setup-result.json'
         process = subprocess.run([str(args.setup.resolve()), '--install', '--install-root', str(installed),
-            '--allow-local-fixtures', '--tools-release-url', origin + '/release/tools',
+            '--allow-local-fixtures', '--launcher-release-url', origin + '/release/tools',
             '--client-release-url', origin + '/release/client', '--log-file', str(setup_result)], timeout=300)
         assert process.returncode == 0, setup_result.read_text(encoding='utf8')
         assert digest(installed / 'openmw.exe') == digest(runtime / 'openmw.exe')

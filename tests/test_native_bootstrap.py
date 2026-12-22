@@ -33,8 +33,6 @@ def zipped(files):
 def package(files, manifest):
     records = [{'path': name, 'size': len(data), 'sha256': digest(data)} for name, data in files.items()]
     metadata = {'schemaVersion': 1, 'files': records}
-    if manifest == 'fetcher-tester-tools.json':
-        metadata.update(launcherEmbeddedUi=True, launcherRestartHandshake=1)
     return zipped({**files, manifest: json.dumps(metadata).encode()})
 
 
@@ -77,18 +75,14 @@ def main():
         for name in ['Morrowind.esm', 'Tribunal.esm', 'Bloodmoon.esm']:
             (game / name).write_bytes(plugin())
         owned = {path.name: path.read_bytes() for path in game.iterdir()}
-        tool_files = {name: (launcher.parent / name).read_bytes() for name in [
-            'FetcherLauncher.exe']}
-        tool_files['fetcher-update-channel.json'] = json.dumps({'schemaVersion': 1,
-            'clientRepository': 'Fetcher-Simulator/Fetcher-Simulator', 'clientReleaseTag': 'Fetcher-Simulator',
-            'clientAssetName': 'fetcher-simulator.zip'}).encode()
+        tools_bytes = launcher.read_bytes()
+        tool_files = {'FetcherLauncher.exe': tools_bytes}
         engine_files = {'openmw.exe': fixture.read_bytes(), 'resources/vfs-mw/fixture.txt': b'test-only client resources'}
         engine_files.update({name: fixture.read_bytes() for name in ['openmw-wizard.exe', 'openmw-iniimporter.exe']})
         engine_files.update({name: b'test-only Qt dependency' for name in [
             'Qt6Core.dll', 'Qt6Gui.dll', 'Qt6Widgets.dll', 'Qt6Svg.dll', 'platforms/qwindows.dll',
             'imageformats/qsvg.dll', 'iconengines/qsvgicon.dll']})
         engine_files['qt.conf'] = b'[Paths]\nPlugins=.\nTranslations=resources/translations\n'
-        tools_bytes = package(tool_files, 'fetcher-tester-tools.json')
         client_bytes = package(engine_files, 'fetcher-client-files.json')
         archive_bytes = {'tools': tools_bytes, 'client': client_bytes}
         served_bytes = archive_bytes.copy()
@@ -104,11 +98,13 @@ def main():
                 requested.append(self.path)
                 if self.path.startswith('/release/'):
                     kind = self.path.rsplit('/', 1)[1]
-                    name = 'fetcher-tester-tools.zip' if kind == 'tools' else 'fetcher-simulator.zip'
+                    name = 'FetcherLauncher.exe' if kind == 'tools' else 'fetcher-simulator.zip'
                     entry = {'name': name, 'digest': 'sha256:' + digest(archive_bytes[kind]),
                              'size': len(archive_bytes[kind]), 'browser_download_url': origin + '/archive/' + kind}
                     if metadata_modes.get(kind) == 'missing-digest':
                         entry.pop('digest')
+                    if metadata_modes.get(kind) == 'wrong-size':
+                        entry['size'] += 1
                     assets = [entry, entry] if metadata_modes.get(kind) == 'duplicate' else [entry]
                     data = json.dumps({'assets': assets}).encode()
                 elif self.path.startswith('/archive/'):
@@ -121,6 +117,8 @@ def main():
                 self.send_response(200)
                 self.send_header('Content-Length', str(len(data)))
                 self.end_headers()
+                if self.path == '/archive/tools' and metadata_modes.get('tools') == 'interrupted':
+                    data = data[:1024]
                 self.wfile.write(data)
 
         server = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
@@ -134,7 +132,7 @@ def main():
             result_file = base / 'setup-result.json'
             result_file.unlink(missing_ok=True)
             command = [str(setup), '--install', '--install-root', str(target), '--log-file', str(result_file),
-                       '--tools-release-url', origin + '/release/tools', '--client-release-url', origin + '/release/client']
+                       '--launcher-release-url', origin + '/release/tools', '--client-release-url', origin + '/release/client']
             if fixtures:
                 command.append('--allow-local-fixtures')
             if crash:
@@ -172,6 +170,13 @@ def main():
             report = install()
             assert report['installed'] and report['client']['sha256'] == digest(client_bytes)
             assert_files(tool_files | engine_files)
+            assert not (root / 'fetcher-update-channel.json').exists()
+            assert not (root / 'fetcher-tester-tools.json').exists()
+            inventory = json.loads((root / 'fetcher-launcher-files.json').read_text())
+            assert inventory['launcherRestartHandshake'] == 1 and inventory['launcherEmbeddedUi']
+            assert inventory['files'] == [{'path': 'FetcherLauncher.exe', 'size': len(tools_bytes),
+                                           'sha256': digest(tools_bytes)}]
+            assert not list((root / '_fetcher_launcher/staging').iterdir())
             assert not any(path == '/mod.zip' for path in requested)
             state = command({'op': 'init'})
             assert state['setup'] == {'clientInstalled': True, 'gameDataReady': False, 'profilePrepared': False}
@@ -228,13 +233,27 @@ def main():
                 path = root / name
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(value)
-            count = len([path for path in requested if path.startswith('/archive/')])
+            markers.update({'fetcher-update-channel.json': json.dumps({
+                'clientRepository': 'Fetcher-Simulator/Fetcher-Simulator', 'clientReleaseTag': 'Fetcher-Simulator',
+                'clientAssetName': 'fetcher-simulator.zip'}).encode(),
+                'fetcher-canonical-fallbacks.cfg': b'fallback=Custom,1\n',
+                'fetcher-simulator-umo.json': b'{}', 'fetcher-client-protection-policy.json': b'{}',
+                'userdata/saves/test.omwsave': b'personal save',
+                'fetcher-launcher-profiles.json': (root / 'fetcher-launcher-profiles.json').read_bytes()})
+            markers['fetcher-tester-tools.json'] = json.dumps({'schemaVersion': 1, 'launcherEmbeddedUi': True,
+                'files': [{'path': n, 'size': len(b), 'sha256': digest(b)} for n, b in markers.items()]}).encode()
+            for name, value in markers.items():
+                path = root / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(value)
             install()
-            assert len([path for path in requested if path.startswith('/archive/')]) == count
+            assert requested.count('/archive/tools') == 1
             assert_files(markers)
-            (root / '_fetcher_launcher/downloads' / (digest(tools_bytes) + '.zip')).write_bytes(b'damaged cache')
+            # Keep the PE generation intact and the receipt current. Both checks used to skip repair.
+            (root / 'FetcherLauncher.exe').write_bytes(tools_bytes + b'corrupt overlay')
             install()
             assert requested.count('/archive/tools') == 2
+            assert_files(markers | tool_files)
             hold = root / 'hold-process'
             hold.touch()
             process = subprocess.Popen([str(root / 'openmw.exe')], cwd=root)
@@ -252,31 +271,35 @@ def main():
             metadata_modes['tools'] = 'missing-digest'
             install(success=False)
             metadata_modes.clear()
-            for mode in ['bad-hash', 'missing-launcher', 'bad-inventory', 'traversal']:
-                changed = dict(tool_files)
-                if mode == 'missing-launcher':
-                    changed.pop('FetcherLauncher.exe')
-                value = package(changed, 'fetcher-tester-tools.json')
-                if mode == 'bad-inventory':
-                    with ZipFile(io.BytesIO(value)) as z:
-                        changed = {name: z.read(name) for name in z.namelist()}
-                    inventory = json.loads(changed['fetcher-tester-tools.json'])
-                    inventory['files'][0]['sha256'] = '0' * 64
-                    changed['fetcher-tester-tools.json'] = json.dumps(inventory).encode()
-                    value = zipped(changed)
-                if mode == 'traversal':
-                    value = zipped({'../escaped.txt': b'outside'})
+            initial_receipt = (root / '_fetcher_launcher/tools.json').read_bytes()
+            for mode in ['bad-hash', 'missing-generation', 'wrong-architecture', 'invalid-exe', 'wrong-size', 'interrupted']:
+                value = tools_bytes + b'new build'
+                if mode == 'missing-generation':
+                    value = fixture.read_bytes()
+                if mode == 'wrong-architecture':
+                    image = bytearray(value)
+                    struct.pack_into('<H', image, struct.unpack_from('<I', image, 60)[0] + 4, 0x14c)
+                    value = bytes(image)
+                if mode == 'invalid-exe':
+                    value = b'invalid PE' * 512
+                metadata_modes['tools'] = mode
                 archive_bytes['tools'] = value
                 served_bytes['tools'] = b'corrupted response' if mode == 'bad-hash' else value
                 install(success=False)
                 assert_files(original | markers)
-                assert not (root / '_fetcher_launcher/staging/escaped.txt').exists()
+                assert (root / '_fetcher_launcher/tools.json').read_bytes() == initial_receipt
+                assert not (root / '_fetcher_launcher/staging/launcher').exists()
+            metadata_modes.clear()
             archive_bytes['tools'] = served_bytes['tools'] = tools_bytes
-            for mode in ['protected', 'protected-setup', 'wrong-platform', 'wizard-platform',
+            for mode in ['protected', 'protected-setup', 'old-launcher', 'bad-inventory', 'traversal', 'wrong-platform', 'wizard-platform',
                          'openmw-wizard.exe', 'openmw-iniimporter.exe', 'platforms/qwindows.dll', 'qt.conf']:
                 changed = dict(engine_files)
                 if mode == 'protected':
                     changed['settings.cfg'] = b'overwrite personal settings'
+                elif mode == 'old-launcher':
+                    changed['FetcherLauncher.exe'] = fixture.read_bytes()
+                elif mode in ['bad-inventory', 'traversal']:
+                    changed['../escaped.txt' if mode == 'traversal' else 'test.txt'] = b'unsafe'
                 elif mode == 'protected-setup':
                     changed['FetcherSetup.exe'] = b'overwrite setup executable'
                 elif mode in ['wrong-platform', 'wizard-platform']:
@@ -287,16 +310,29 @@ def main():
                     changed[name] = image
                 else:
                     changed.pop(mode)
-                archive_bytes['client'] = served_bytes['client'] = package(changed, 'fetcher-client-files.json')
+                payload = package(changed, 'fetcher-client-files.json')
+                if mode == 'bad-inventory':
+                    with ZipFile(io.BytesIO(payload)) as z:
+                        files = {name: z.read(name) for name in z.namelist()}
+                    payload = zipped({**files, 'test.txt': b'tampered'})
+                archive_bytes['client'] = served_bytes['client'] = payload
                 install(success=False)
                 assert_files(original | markers)
             archive_bytes['client'] = served_bytes['client'] = client_bytes
-            changed = dict(tool_files)
-            changed['fetcher-update-channel.json'] += b'\n'
-            archive_bytes['tools'] = served_bytes['tools'] = package(changed, 'fetcher-tester-tools.json')
-            install(crash=2)
+            assert not (root / '_fetcher_launcher/staging/escaped.txt').exists()
+            replacement = tools_bytes + b'next same-generation release'
+            archive_bytes['tools'] = served_bytes['tools'] = replacement
+            for point in (1, 2):
+                install(crash=point)
+                assert (root / 'FetcherLauncher.exe').read_bytes() == replacement
+                # Recovery runs before metadata resolution, even if retry is offline.
+                metadata_modes['tools'] = 'missing-digest'
+                install(success=False)
+                assert_files(original | markers)
+                metadata_modes.clear()
             install()
-            assert_files(changed | engine_files | markers)
+            assert_files({'FetcherLauncher.exe': replacement} | engine_files | markers)
+            assert not (root / '_fetcher_launcher/staging/launcher').exists()
             assert all((game / name).read_bytes() == value for name, value in owned.items())
             print(f'PASS native bootstrap: {operations} process operations; fresh install, real launcher handoff, '
                   'owned game/profile readiness, cache repair, running-client guard, bad downloads/inventories, '

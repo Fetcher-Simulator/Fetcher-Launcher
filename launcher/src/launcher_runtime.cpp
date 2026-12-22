@@ -1,4 +1,5 @@
 #include "launcher_runtime.hpp"
+#include "install_transaction.hpp"
 #include <map>
 #include <stdexcept>
 namespace fetcher {
@@ -38,7 +39,10 @@ Json launcherRuntime(const fs::path &executable, const fs::path &uiDirectory) {
     return files;
 }
 bool stageLauncherRuntime(const fs::path &root, const fs::path &stage) {
-    auto inventory = readJson(root / "fetcher-tester-tools.json");
+    const auto manifest = fs::exists(root / launcherInventory) ? root / launcherInventory :
+                                                                 root / "fetcher-tester-tools.json";
+    noLinks(manifest);
+    auto inventory = readJson(manifest);
     const bool embedded = inventory.value("launcherEmbeddedUi", false);
     auto runtime = launcherRuntime(root / "FetcherLauncher.exe", embedded ? fs::path{} : root / "ui");
     need(inventory.value("schemaVersion", 0) == 1 && inventory.at("files").is_array() &&

@@ -501,13 +501,16 @@ void download(const std::string &url, const fs::path &p, const std::string &hash
     }
     auto temp = p;
     temp += L".partial";
+    noLinks(temp);
     if (log)
         log("Downloading " + displayUrl(url) + "\n");
     {
         std::ofstream out(temp, std::ios::binary | std::ios::trunc);
         require(bool(out), "Cannot create download.");
         std::uint64_t untilCheck = 0;
-        request(url, 4ull * 1024 * 1024 * 1024, [&](const char *b, DWORD n) {
+        const auto limit = p.filename() == L"FetcherLauncher.exe" && expectedBytes
+            ? expectedBytes : 4ull * 1024 * 1024 * 1024;
+        request(url, limit, [&](const char *b, DWORD n) {
             if (untilCheck < n) { requireFreeSpace(temp.parent_path(), n); untilCheck = 16 * 1024 * 1024; }
             untilCheck = untilCheck > n ? untilCheck - n : 0;
             out.write(b, n);
