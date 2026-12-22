@@ -2,6 +2,11 @@ name: Fetcher updater stable prerelease
 
 on:
   workflow_dispatch:
+    inputs:
+      validate_only:
+        description: Build and test without replacing the published release
+        type: boolean
+        default: false
   workflow_call:
 
 permissions:
@@ -17,10 +22,25 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
+      - name: Initialize x64 MSVC
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Configure persistent compiler cache
+        uses: mozilla-actions/sccache-action@v0.0.9
+
       - name: Build Windows Fetcher Launcher
         shell: pwsh
+        env:
+          SCCACHE_GHA_ENABLED: "true"
         run: |
-          .\scripts\Build-FetcherLauncher.ps1 -Clean
+          .\scripts\Build-FetcherLauncher.ps1 -Clean -CachedNinja
+
+      - name: Compiler cache statistics
+        if: always()
+        shell: pwsh
+        run: sccache --show-stats
 
       - name: Build digest-backed tester tools package
         shell: pwsh
@@ -42,6 +62,7 @@ jobs:
             -ArchivePath "${{ github.workspace }}\release-assets\fetcher-tester-tools.zip"
 
       - name: Replace stable tester tools prerelease
+        if: ${{ inputs.validate_only != true }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}

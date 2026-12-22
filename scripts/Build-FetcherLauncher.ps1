@@ -4,7 +4,8 @@ param(
     [string] $Architecture = "x64",
     [string] $BuildDir = "",
     [string] $OutputDir = "",
-    [switch] $Clean
+    [switch] $Clean,
+    [switch] $CachedNinja
 )
 
 Set-StrictMode -Version Latest
@@ -37,12 +38,17 @@ try {
     Remove-Item Env:CMAKE_TOOLCHAIN_FILE -ErrorAction SilentlyContinue
 
     Write-Host "Configuring Fetcher Launcher..."
-    & $cmake.Source `
-        -Wno-dev `
-        -S $sourceDir `
-        -B $BuildDir `
-        -G "Visual Studio 17 2022" `
-        -A $Architecture
+    $generatorArgs = @('-G', 'Visual Studio 17 2022', '-A', $Architecture)
+    if ($CachedNinja) {
+        if ($Architecture -ne 'x64' -or $env:VSCMD_ARG_TGT_ARCH -ne 'x64') {
+            throw 'Cached Ninja requires an initialized x64 MSVC developer environment.'
+        }
+        $null = Get-Command ninja, sccache, cl -ErrorAction Stop
+        $generatorArgs = @('-G', 'Ninja', "-DCMAKE_BUILD_TYPE=$Configuration",
+            '-DCMAKE_C_COMPILER=cl', '-DCMAKE_CXX_COMPILER=cl',
+            '-DCMAKE_C_COMPILER_LAUNCHER=sccache', '-DCMAKE_CXX_COMPILER_LAUNCHER=sccache')
+    }
+    & $cmake.Source -Wno-dev -S $sourceDir -B $BuildDir @generatorArgs
     if ($LASTEXITCODE -ne 0) {
         throw "CMake configuration failed with exit code $LASTEXITCODE."
     }
