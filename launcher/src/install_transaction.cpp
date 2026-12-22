@@ -192,6 +192,41 @@ Json listInstallBackups(const fs::path &root) {
     std::reverse(result.begin(), result.end());
     return result;
 }
+bool retireLegacyLauncherUi(const fs::path &root) {
+    InstallLock lock(root);
+    if (launcherGeneration(root / "FetcherLauncher.exe") < 2) return false;
+    const auto manifest = root / "fetcher-tester-tools.json";
+    noLinks(manifest);
+    if (!fs::is_regular_file(manifest)) return false;
+    auto inventory = readJson(manifest);
+    if (inventory.value("schemaVersion", 0) != 1 || inventory.value("launcherEmbeddedUi", false)) return false;
+    auto records = inventory.at("files");
+    need(records.is_array() && records.size() <= 100000, "Invalid tools inventory.");
+    bool verified = false;
+    for (const auto &record : records)
+        if (lower(record.at("path")) == "fetcherlauncher.exe" &&
+            hashIfFile(root / "FetcherLauncher.exe") == record.at("sha256")) verified = true;
+    if (!verified) return false;
+    for (const auto &record : records) {
+        auto name = record.at("path").get<std::string>();
+        if (lower(name).rfind("ui/", 0) != 0) continue;
+        auto path = root / safeRelative(name);
+        noLinks(path);
+        if (fs::is_regular_file(path) && hashIfFile(path) == record.at("sha256")) fs::remove(path);
+    }
+    records.erase(std::remove_if(records.begin(), records.end(), [](const Json &record) {
+        return lower(record.at("path")).rfind("ui/", 0) == 0;
+    }), records.end());
+    inventory["files"] = records;
+    inventory["launcherEmbeddedUi"] = true;
+    writeAtomic(manifest, inventory.dump(2));
+    // Remove empty directories only; never remove unowned or edited files.
+    for (auto dir : {root / "ui/assets", root / "ui"}) {
+        noLinks(dir);
+        if (fs::is_directory(dir) && fs::is_empty(dir)) fs::remove(dir);
+    }
+    return true;
+}
 Json recoverInstallTransactions(const fs::path &root) {
     InstallLock lock(root);
     Json recovered = Json::array();
@@ -259,16 +294,20 @@ void installTransaction(const fs::path &root, const fs::path &stage, const Json 
     const auto installedGeneration = tools ? launcherGeneration(root / "FetcherLauncher.exe") : 0;
     const bool preserveLauncher = installedGeneration != 0 &&
         installedGeneration >= launcherGeneration(stage / "FetcherLauncher.exe");
-    if (preserveLauncher) {
-        auto runtime = [](const Json &record) {
+    const bool retireBridgeUi = installedGeneration != 0 && launcherGeneration(stage / "FetcherLauncher.exe") != 0;
+    const bool rewriteInventory = preserveLauncher || retireBridgeUi;
+    if (rewriteInventory) {
+        auto runtime = [preserveLauncher](const Json &record) {
             auto name = lower(record.at("path"));
-            return name == "fetcherlauncher.exe" || name.rfind("ui/", 0) == 0;
+            return (preserveLauncher && name == "fetcherlauncher.exe") || name.rfind("ui/", 0) == 0;
         };
         records.erase(std::remove_if(records.begin(), records.end(), runtime), records.end());
         inventory["files"] = records;
-        const auto exe = root / "FetcherLauncher.exe";
-        inventory["files"].push_back({{"path", "FetcherLauncher.exe"}, {"size", fs::file_size(exe)},
-                                      {"sha256", sha256(exe)}});
+        if (preserveLauncher) {
+            const auto exe = root / "FetcherLauncher.exe";
+            inventory["files"].push_back({{"path", "FetcherLauncher.exe"}, {"size", fs::file_size(exe)},
+                                          {"sha256", sha256(exe)}});
+        }
         inventory["launcherEmbeddedUi"] = true;
         inventory["launcherRestartHandshake"] = 1;
         for (auto it = names.begin(); it != names.end();) {
@@ -302,7 +341,7 @@ void installTransaction(const fs::path &root, const fs::path &stage, const Json 
         }), records.end());
     }
     const auto effectiveManifest = inventory.dump(2);
-    records.push_back({{"path", manifest}, {"sha256", preserveLauncher ? textSha256(effectiveManifest) : sha256(stage / manifest)}});
+    records.push_back({{"path", manifest}, {"sha256", rewriteInventory ? textSha256(effectiveManifest) : sha256(stage / manifest)}});
     need(records.size() <= 100000, "Update transaction contains too many files.");
     auto stamp = std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
     auto backup = backupPath(root, std::string("tx-") + (tools ? "tools-" : "client-") + stamp);
@@ -337,7 +376,7 @@ void installTransaction(const fs::path &root, const fs::path &stage, const Json 
             auto rel = safeRelative(record.at("path"));
             auto target = root / rel;
             if (record.at("after") != "") {
-                if (preserveLauncher && rel == fs::path(manifest)) {
+                if (rewriteInventory && rel == fs::path(manifest)) {
                     auto effective = backup / "effective-inventory.json";
                     writeAtomic(effective, effectiveManifest);
                     atomicCopy(effective, target, backup / "work" / std::to_string(index));

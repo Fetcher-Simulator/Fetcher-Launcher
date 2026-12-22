@@ -310,6 +310,9 @@ Backend::Backend(fs::path root, Log log, DiscoveryFetch discoveryFetch, UmoActiv
       mUmoActivity(std::move(umoActivity)), mUpdateProgress(std::move(updateProgress)) {
     noLinks(mManaged);
     recoverInstallTransactions(mRoot);
+    bool migratedUi = false;
+    try { migratedUi = retireLegacyLauncherUi(mRoot); }
+    catch (const std::exception &e) { if (mLog) mLog(std::string("Legacy UI cleanup deferred: ") + e.what() + "\n"); }
     mSettings = optional(mManaged / "settings.json", {{"schemaVersion", 1},
                                                       {"profile", "installed"},
                                                       {"host", ""},
@@ -330,6 +333,15 @@ Backend::Backend(fs::path root, Log log, DiscoveryFetch discoveryFetch, UmoActiv
     }
     if (!ids.count(mSettings.value("profile", "installed")))
         mSettings["profile"] = mCatalog["profiles"].at(0).at("id");
+    if (migratedUi) {
+        try {
+            auto resolver = [this](const Json &d) { return resolve(d); };
+            auto plan = scanUnusedCache(mRoot, resolver, true);
+            if (plan.value("canClean", false)) cleanUnusedCache(mRoot, plan.at("token"), resolver, true);
+        } catch (const std::exception &e) {
+            if (mLog) mLog(std::string("Legacy cache cleanup deferred: ") + e.what() + "\n");
+        }
+    }
 }
 void Backend::save() { writeAtomic(mManaged / "settings.json", mSettings.dump(2)); }
 Json Backend::identity() const {

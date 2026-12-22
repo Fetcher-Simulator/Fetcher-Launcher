@@ -7,4 +7,4 @@ IDR_CHANNEL RCDATA "@CMAKE_CURRENT_SOURCE_DIR@/../release-root/fetcher-update-ch
 IDR_POLICY RCDATA "@CMAKE_CURRENT_SOURCE_DIR@/../release-root/fetcher-client-protection-policy.json"
 IDR_NOTICES RCDATA "@CMAKE_CURRENT_SOURCE_DIR@/THIRD_PARTY_NOTICES.txt"
 // Increment for each published standalone launcher release.
-IDR_LAUNCHER_GENERATION RCDATA { 1L }
+IDR_LAUNCHER_GENERATION RCDATA { 2L }

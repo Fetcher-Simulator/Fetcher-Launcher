@@ -288,7 +288,9 @@ Json scanUnusedCache(const fs::path &root, const StorageResolver &resolve, bool 
     try {
         for (auto name : {"openmw.cfg", "settings.cfg", "fetcher-launcher-profiles.json",
                           "fetcher-update-state.json", "fetcher-simulator-umo.json"}) references.file(root / name);
-        for (auto name : {"settings.json", "pending-profile.json", "tools.json", "client.json"}) references.file(managed / name);
+        for (auto name : {"settings.json", "pending-profile.json"}) references.file(managed / name);
+        // Installed engine/tools receipts identify copied payloads, not mounted data.
+        if (!engineOnly) for (auto name : {"tools.json", "client.json"}) references.file(managed / name);
         for (auto name : {"profiles", "rollback"}) references.directory(managed / name);
         references.directory(root / "profiles");
         auto layouts = managed / "layouts";

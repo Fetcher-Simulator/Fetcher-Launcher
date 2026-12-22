@@ -105,6 +105,7 @@ int main() {
             receipt["files"].push_back({{"path", name}, {"size", fs::file_size(enginePath / name)}, {"sha256", sha256(enginePath / name)}});
         }
         writeAtomic(enginePath / ".fetcher-package.json", receipt.dump());
+        writeAtomic(root / "_fetcher_launcher/client.json", Json{{"sha256", oldEngine}}.dump());
         auto enginePlan = scanUnusedCache(root, resolver, true);
         check(enginePlan["candidates"].size() == 2, "automatic cleanup selects only obsolete engine and archive");
         cleanUnusedCache(root, enginePlan.at("token"), resolver, true);

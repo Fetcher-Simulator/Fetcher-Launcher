@@ -140,7 +140,7 @@ int wmain(int argc, wchar_t **argv) {
             generationFixture(exe, incoming / "FetcherLauncher.exe", 2);
             writeAtomic(installed / "ui/custom.txt", "personal UI file");
             inventory(installed, true, {"FetcherLauncher.exe", "ui/index.html"});
-            inventory(incoming, true, {"FetcherLauncher.exe"});
+            inventory(incoming, true, {"FetcherLauncher.exe", "ui/index.html"});
             auto oldHash = sha256(installed / "FetcherLauncher.exe");
             auto newHash = sha256(incoming / "FetcherLauncher.exe");
             crash(exe, installed, incoming, true, point);
@@ -156,6 +156,17 @@ int wmain(int argc, wchar_t **argv) {
             Backend::installTools(installed, incoming);
             check(sha256(installed / "FetcherLauncher.exe") == newHash, "lower generation rejected");
             preserved(installed);
+        }
+        {
+            auto bridge = root / "bridge-startup", incoming = root / "bridge-stage";
+            seed(bridge, incoming, true);
+            generationFixture(exe, bridge / "FetcherLauncher.exe", 2);
+            inventory(bridge, true, {"FetcherLauncher.exe", "ui/index.html"});
+            writeAtomic(bridge / "ui/custom.txt", "personal");
+            Backend migrated(bridge);
+            check(!fs::exists(bridge / "ui/index.html"), "startup retires verified bridge UI");
+            check(read(bridge / "ui/custom.txt") == "personal", "startup preserves unowned UI");
+            check(readJson(bridge / "fetcher-tester-tools.json").value("launcherEmbeddedUi", false), "startup updates inventory");
         }
         auto install = root / "manual/install", stage = root / "manual/stage";
         seed(install, stage, true);
