@@ -100,7 +100,9 @@ def main():
             command({"op": "prepare"})
             assert cached.read_bytes() == b"test model", "Legacy receipts require a full hash before metadata upgrade"
             assert all(record.get("verifiedWriteTime") for record in json.loads(receipt_path.read_text())["files"])
-            assert Handler.requests == requests, "Cache upgrade/repair should reuse the verified source archive"
+            assert Handler.requests == requests + 2, "Each corrupt cache repair must redownload its retired archive"
+            download = root / "_fetcher_launcher/downloads" / (digest + ".zip")
+            assert not download.exists(), "Successful repair must retire the archive again"
             cached.write_bytes(b"corrupted")
             command({"op": "prepare"})
             assert cached.read_bytes() == b"test model", "Corrupt package cache was not repaired"
@@ -126,6 +128,9 @@ def main():
                 (root / "fetcher-launcher-profiles.json").write_text(json.dumps(catalog))
                 command({"op": "prepare"}, success=False)
                 assert config.read_bytes() == before and not (root / "_fetcher_launcher/escaped").exists()
+                if case != "hash":
+                    failed_archive = root / "_fetcher_launcher/downloads" / (profile["packages"][0]["sha256"] + ".zip")
+                    assert failed_archive.read_bytes() == bad.read_bytes(), "Failed extraction retains verified archive"
             if options.bundle:
                 candidate = base / "candidate.zip"
                 candidate.write_bytes(options.bundle.read_bytes())
