@@ -316,6 +316,10 @@ void serverExportTests(const fs::path &root) {
     installRequest["op"] = "installServer";
     installRequest["digest"] = preview["serverDetails"]["digest"];
     auto prepared = launcher.command(installRequest);
+    check(!fs::exists(player / "_fetcher_launcher/downloads" / (hash + ".zip")),
+          "Successful profile preparation retires verified mod archive");
+    check(fs::is_regular_file(player / "_fetcher_launcher/packages" / hash / ".fetcher-package.json"),
+          "Extracted package receipt remains available");
     check(fs::is_regular_file(player / "openmw.cfg"), "Server setup creates base configuration anchor");
     check(read(player / "openmw.cfg").find("resources=") != std::string::npos,
           "Base configuration contains resource path");

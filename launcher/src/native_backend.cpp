@@ -1029,6 +1029,26 @@ fs::path Backend::prepare(bool fullHash) {
                      {"content", order}}
                     .dump(2));
     automaticallyMigrateLegacyContent();
+    // Keep the archive until the entire profile has been prepared successfully.
+    // Existing installations also retire their redundant archive on next prepare.
+    for (const auto &d : p.at("packages")) {
+        try {
+            const auto hash = resolve(d).at("sha256").get<std::string>();
+            const auto archive = mManaged / "downloads" / (hash + ".zip");
+            noLinks(archive);
+            if (!fs::is_regular_file(archive))
+                continue;
+            const auto raw = longPath(mManaged / "packages" / hash);
+            auto receipt = readPackageReceipt(raw);
+            if (receipt.value("sha256", "") == hash &&
+                verifyPackageCache(raw, receipt, true, true) && sha256(archive) == hash) {
+                fs::remove(archive);
+                if (mLog) mLog("Removed verified redundant mod archive: " + hash + "\n");
+            }
+        } catch (const std::exception &e) {
+            if (mLog) mLog(std::string("Mod archive cleanup deferred: ") + e.what() + "\n");
+        }
+    }
     return config;
 }
 Json Backend::check(bool repair, bool install, bool toolsOnly, bool engineOnly) {
