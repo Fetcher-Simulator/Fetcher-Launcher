@@ -36,7 +36,19 @@ int main()
         fs::create_directories(root);
         wchar_t executable[32768]{};
         GetModuleFileNameW(nullptr, executable, 32768);
-        auto shipped = fs::path(executable).parent_path() / "ui/index.html";
+        auto launcher = fs::path(executable).parent_path() / "FetcherLauncher.exe";
+        auto module = LoadLibraryExW(launcher.c_str(), nullptr, LOAD_LIBRARY_AS_DATAFILE | LOAD_LIBRARY_AS_IMAGE_RESOURCE);
+        check(module != nullptr, "load shipped launcher resources");
+        auto resource = FindResourceW(module, MAKEINTRESOURCEW(201), MAKEINTRESOURCEW(10));
+        check(resource != nullptr, "embedded interface resource exists");
+        auto loaded = LoadResource(module, resource);
+        auto bytes = static_cast<const char*>(LockResource(loaded));
+        auto size = SizeofResource(module, resource);
+        check(bytes != nullptr && size != 0, "embedded interface resource readable");
+        std::string html(bytes, size);
+        FreeLibrary(module);
+        auto shipped = root / "embedded-interface.html";
+        writeAtomic(shipped, html);
         auto shippedInventory = loadLegacyInventory(shipped);
         check(shippedInventory.at("packages").size() == 2,
             "actual generated Windows interface carries valid pinned inventory");
