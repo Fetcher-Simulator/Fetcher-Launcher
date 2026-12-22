@@ -46,7 +46,8 @@ try {
         $null = Get-Command ninja, sccache, cl -ErrorAction Stop
         $generatorArgs = @('-G', 'Ninja', "-DCMAKE_BUILD_TYPE=$Configuration",
             '-DCMAKE_C_COMPILER=cl', '-DCMAKE_CXX_COMPILER=cl',
-            '-DCMAKE_C_COMPILER_LAUNCHER=sccache', '-DCMAKE_CXX_COMPILER_LAUNCHER=sccache')
+            '-DCMAKE_C_COMPILER_LAUNCHER=sccache', '-DCMAKE_CXX_COMPILER_LAUNCHER=sccache',
+            '-DCMAKE_POLICY_DEFAULT_CMP0141=NEW', '-DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded')
     }
     & $cmake.Source -Wno-dev -S $sourceDir -B $BuildDir @generatorArgs
     if ($LASTEXITCODE -ne 0) {
