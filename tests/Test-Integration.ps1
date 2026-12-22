@@ -596,12 +596,12 @@ Write-Host "Fake UMO invocation $count"
         documentation_url = "https://docs.github.com/rest/overview/resources-in-the-rest-api#rate-limiting"
     } | ConvertTo-Json -Compress)
     $rateLimitRoutes = @{
-        "/repos/Skooma-Breath/Fetcher-Updater/releases/tags/fetcher-tester-tools" = @{
+        "/repos/Fetcher-Simulator/Fetcher-Launcher/releases/tags/fetcher-tester-tools" = @{
             contentType = "application/json"
             statusCode = 403
             body = $rateLimitBody
         }
-        "/repos/Skooma-Breath/Fetcher-Updater/releases/tags/openmw-client-mods-mp-clients" = @{
+        "/repos/Fetcher-Simulator/Fetcher-Launcher/releases/tags/openmw-client-mods-mp-clients" = @{
             contentType = "application/json"
             statusCode = 403
             body = $rateLimitBody
@@ -627,7 +627,7 @@ Write-Host "Fake UMO invocation $count"
     New-ToolsPackage -Path $toolsV1 -Probe "bridge-v1"
     New-ToolsPackage -Path $toolsV2 -Probe "bridge-v2"
     $routes = @{}
-    Add-ReleaseRoute -Routes $routes -Repository "Skooma-Breath/Fetcher-Updater" `
+    Add-ReleaseRoute -Routes $routes -Repository "Fetcher-Simulator/Fetcher-Launcher" `
         -Tag "fetcher-tester-tools" -AssetName "fetcher-tester-tools.zip" -AssetPath $toolsV1
     Set-TestRoutes -Path $routesPath -Routes $routes
 
@@ -642,12 +642,12 @@ Write-Host "Fake UMO invocation $count"
     Assert-True -Condition ((Get-Content -LiteralPath (Join-Path $migrationRoot "migration-probe.txt") -Raw).Trim() -eq "bridge-v1") `
         -Message "Migration bridge did not install the new-repository tester tools."
     $requests = Get-Content -LiteralPath $logPath -Raw
-    Assert-True -Condition ($requests.Contains("/repos/Skooma-Breath/Fetcher-Updater/releases/tags/fetcher-tester-tools")) `
-        -Message "Migration bridge did not query Skooma-Breath/Fetcher-Updater."
+    Assert-True -Condition ($requests.Contains("/repos/Fetcher-Simulator/Fetcher-Launcher/releases/tags/fetcher-tester-tools")) `
+        -Message "Migration bridge did not query Fetcher-Simulator/Fetcher-Launcher."
     Assert-True -Condition (-not $requests.Contains("/repos/Fetcher-Simulator/Fetcher-Simulator/releases/tags/fetcher-tester-tools")) `
         -Message "Migration bridge queried tester tools in the old repository."
 
-    Add-ReleaseRoute -Routes $routes -Repository "Skooma-Breath/Fetcher-Updater" `
+    Add-ReleaseRoute -Routes $routes -Repository "Fetcher-Simulator/Fetcher-Launcher" `
         -Tag "fetcher-tester-tools" -AssetName "fetcher-tester-tools.zip" -AssetPath $toolsV2
     Set-TestRoutes -Path $routesPath -Routes $routes
     $changedToolsOutput = & $migrationUpdater -InstallRoot $migrationRoot `
@@ -665,7 +665,7 @@ Write-Host "Fake UMO invocation $count"
     New-ToolsPackage -Path $vehicleTools -Probe "vehicles" `
         -ClientReleaseTag "Fetcher-Simulator-Vehicles"
     New-ClientPackage -Path $vehicleClientArchive -Commit $vehicleClientCommit
-    Add-ReleaseRoute -Routes $routes -Repository "Skooma-Breath/Fetcher-Updater" `
+    Add-ReleaseRoute -Routes $routes -Repository "Fetcher-Simulator/Fetcher-Launcher" `
         -Tag "fetcher-tester-tools" -AssetName "fetcher-tester-tools.zip" -AssetPath $vehicleTools
     Add-ReleaseRoute -Routes $routes -Repository "Fetcher-Simulator/Fetcher-Simulator" `
         -Tag "Fetcher-Simulator-Vehicles" -AssetName "fetcher-simulator.zip" `
@@ -695,7 +695,7 @@ Write-Host "Fake UMO invocation $count"
     $experimentalTools = Join-Path $workRoot "tools-experimental.zip"
     New-ToolsPackage -Path $experimentalTools -Probe "experimental" `
         -ClientChannel "experimental" -ClientReleaseTag "Fetcher-Simulator-Experimental"
-    Add-ReleaseRoute -Routes $routes -Repository "Skooma-Breath/Fetcher-Updater" `
+    Add-ReleaseRoute -Routes $routes -Repository "Fetcher-Simulator/Fetcher-Launcher" `
         -Tag "fetcher-tester-tools" -AssetName "fetcher-tester-tools.zip" -AssetPath $experimentalTools
     Add-ReleaseRoute -Routes $routes -Repository "Fetcher-Simulator/Fetcher-Simulator" `
         -Tag "Fetcher-Simulator-Experimental" -AssetName "fetcher-simulator.zip" `

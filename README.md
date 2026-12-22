@@ -45,7 +45,7 @@ The installed updater keeps each release source independent:
 - Tester tools refresh before client resolution, so a newly installed channel file can redirect the same updater invocation. Installations running the older updater order require one additional updater run for this initial migration.
 - The Fetcher map/client-mod bundle is independently published here as the `openmw-client-mods-mp-clients` prerelease and installed by the tester-tools bootstrap.
 - Hash-gated Lua compatibility deltas for non-Bardcraft UMO mods are packaged with tester tools and owned here. Current records cover installer-level Fashionwind Expanded, Held Light Boost, player-controls, and Ratkinn compatibility; multiplayer Lua overrides such as Devilish Touch of Madness are delivered by the server package layer instead of rewriting third-party mod files. Unknown or locally edited source hashes are refused.
-- `TesterToolsRepository` defaults to `Skooma-Breath/Fetcher-Updater`.
+- `TesterToolsRepository` defaults to `Fetcher-Simulator/Fetcher-Launcher`.
 - Bardcraft and Starwind repositories are required in `fetcher-client-patches.json`.
 
 Legacy updater calls that pass `-Repository` still work: it is an alias for `ClientRepository` only and cannot redirect tester-tools or compatibility-patch downloads.

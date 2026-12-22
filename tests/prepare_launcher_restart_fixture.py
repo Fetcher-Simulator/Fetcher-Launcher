@@ -38,7 +38,7 @@ def main():
         managed = root / "_fetcher_launcher"
         managed.mkdir()
         for kind, repo, tag, asset in [
-            ("tools", "Skooma-Breath/Fetcher-Updater", "fetcher-tester-tools", "fetcher-tester-tools.zip"),
+            ("tools", "Fetcher-Simulator/Fetcher-Launcher", "fetcher-launcher", "FetcherLauncher.exe"),
             ("client", "Fetcher-Simulator/Fetcher-Simulator", "Fetcher-Simulator-Experimental", "fetcher-simulator.zip")]:
             request = Request(f"https://api.github.com/repos/{repo}/releases/tags/{tag}",
                               headers={"User-Agent": "Fetcher-handoff-test"})

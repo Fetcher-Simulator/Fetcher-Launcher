@@ -4,7 +4,7 @@ param(
     [string] $ModListFile = "",
     [string] $ModListAssetName = "fetcher-simulator-umo.json",
     [string] $ModListUrl = "",
-    [string] $TesterToolsRepository = "Skooma-Breath/Fetcher-Updater",
+    [string] $TesterToolsRepository = "Fetcher-Simulator/Fetcher-Launcher",
     [string] $TesterToolsReleaseTag = "fetcher-tester-tools",
     [string] $GitHubDownloadBaseUrl = "https://github.com",
     [string] $UmoBasePath = "",

@@ -3,7 +3,7 @@ param(
     [string] $InstallRoot = "",
     [Alias("Repository")]
     [string] $ClientRepository = "Fetcher-Simulator/Fetcher-Simulator",
-    [string] $TesterToolsRepository = "Skooma-Breath/Fetcher-Updater",
+    [string] $TesterToolsRepository = "Fetcher-Simulator/Fetcher-Launcher",
     [string] $GitHubApiBaseUrl = "https://api.github.com",
     [string] $GitHubDownloadBaseUrl = "https://github.com",
     [string] $ClientReleaseTag = "Fetcher-Simulator",

@@ -12,7 +12,7 @@
       "id": "vanilla-extras",
       "name": "Surf maps, truck and FETCHER STUDIO assets",
       "version": "2026.10.21-candidate.1",
-      "url": "https://github.com/Skooma-Breath/Fetcher-Updater/releases/download/openmw-client-mods-mp-clients/openmw-client-mods-studio-candidate.zip",
+      "url": "https://github.com/Fetcher-Simulator/Fetcher-Launcher/releases/download/openmw-client-mods-mp-clients/openmw-client-mods-studio-candidate.zip",
       "sha256": "8ad68f4741d08560cb5e6cb7887fc834ca7ad6408847fcf182499e638a822fdb",
       "dataDirs": [
         "Data Files"

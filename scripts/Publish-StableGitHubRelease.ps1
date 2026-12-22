@@ -16,7 +16,10 @@ param(
     [string] $Notes,
 
     [Parameter(Mandatory)]
-    [string[]] $Assets
+    [string[]] $Assets,
+
+    # Stable (non-prerelease, latest) releases back /releases/latest/download/<asset>.
+    [switch] $Stable
 )
 
 $ErrorActionPreference = "Stop"
@@ -81,7 +84,8 @@ if ($null -eq $release) {
         name = $Title
         body = $Notes
         draft = $false
-        prerelease = $true
+        prerelease = (-not $Stable.IsPresent)
+        make_latest = $(if ($Stable.IsPresent) { "true" } else { "false" })
     } | ConvertTo-Json
 
     $release = Invoke-RestMethod `
@@ -130,7 +134,8 @@ $updateBody = @{
     name = $Title
     body = $Notes
     draft = $false
-    prerelease = $true
+    prerelease = (-not $Stable.IsPresent)
+    make_latest = $(if ($Stable.IsPresent) { "true" } else { "false" })
 } | ConvertTo-Json
 Invoke-RestMethod `
     -Method Patch `

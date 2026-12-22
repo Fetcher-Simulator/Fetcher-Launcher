@@ -184,6 +184,9 @@ try {
     if (-not (Test-ProtectedPath -RelativePath "fetcher-tester-tools.json" -Policy $protectionPolicy)) {
         throw "Client protection policy does not protect fetcher-tester-tools.json."
     }
+    if (-not (Test-ProtectedPath -RelativePath "fetcher-launcher-files.json" -Policy $protectionPolicy)) {
+        throw "Client protection policy does not protect fetcher-launcher-files.json."
+    }
     foreach ($launcherPath in @(
         "fetcherlauncher.exe",
         "fetcherlauncher-third-party-notices.txt",

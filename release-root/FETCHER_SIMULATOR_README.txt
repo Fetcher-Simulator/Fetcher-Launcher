@@ -29,7 +29,7 @@ Settings, accounts and character files are preserved.
 
 Update-Fetcher-Simulator.bat remains available as a legacy fallback.
 Client releases belong to Fetcher-Simulator/Fetcher-Simulator; launcher/tools
-releases belong to Skooma-Breath/Fetcher-Updater.
+releases belong to Fetcher-Simulator/Fetcher-Launcher.
 
 Client files are staged, hash-verified, and installed with rollback. The updater
 does not overwrite openmw.cfg, settings.cfg, userdata, saves, screenshots, logs,

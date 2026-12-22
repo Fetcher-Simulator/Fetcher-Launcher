@@ -8,7 +8,7 @@ remain byte-for-byte unchanged. The Synth fixtures on ports 25567/25568 were not
 ## Published inputs
 
 - Launcher implementation/source: signed `862081d7ebf13594e606b1ded326d66a15ac201f`.
-  [Public test release](https://github.com/Skooma-Breath/Fetcher-Updater/releases/tag/fetcher-tester-tools)
+  [Public test release](https://github.com/Fetcher-Simulator/Fetcher-Launcher/releases/tag/fetcher-tester-tools)
   contains exactly the tools ZIP, FetcherSetup.exe, Install-Fetcher-Tester-Tools.ps1,
   Setup-Fetcher-Updater.bat and fetcher-simulator-umo.json. Tools ZIP SHA-256:
   `cf564606b8928bebaacc594d8f00de2a6eaaf9da490bcfa1b7d48ffb3ef617a1`.
@@ -24,7 +24,7 @@ remain byte-for-byte unchanged. The Synth fixtures on ports 25567/25568 were not
   Native client/server code remains the matching f024 build.
 - The existing separate combined content ZIP remains SHA-256
   `8ad68f4741d08560cb5e6cb7887fc834ca7ad6408847fcf182499e638a822fdb`.
-  [Vanilla profile](https://github.com/Skooma-Breath/Fetcher-Updater/releases/download/openmw-client-mods-mp-clients/fetcher-vanilla-studio.json)
+  [Vanilla profile](https://github.com/Fetcher-Simulator/Fetcher-Launcher/releases/download/openmw-client-mods-mp-clients/fetcher-vanilla-studio.json)
   now targets the live Vanilla endpoint. Keyboard/stand and vehicle attribution files are retained.
   The original openmw-client-mods.zip and older Vehicles client release remain unchanged.
 

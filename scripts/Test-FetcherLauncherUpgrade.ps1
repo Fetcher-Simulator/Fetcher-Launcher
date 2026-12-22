@@ -29,14 +29,14 @@ if ($LegacyArchivePath) {
     $source = [ordered]@{ path = $legacyArchive; sha256 = $LegacySha256.ToLowerInvariant() }
 } else {
     $headers = @{ Accept = 'application/vnd.github+json'; 'User-Agent' = 'Fetcher-Launcher-Upgrade-Acceptance' }
-    $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/Skooma-Breath/Fetcher-Updater/releases/tags/fetcher-tester-tools' -Headers $headers
+    $release = Invoke-RestMethod -Uri 'https://api.github.com/repos/Fetcher-Simulator/Fetcher-Launcher/releases/tags/fetcher-tester-tools' -Headers $headers
     $assets = @($release.assets | Where-Object { $_.name -eq 'fetcher-tester-tools.zip' })
     if ($assets.Count -ne 1 -or $assets[0].digest -notmatch '^sha256:([0-9a-fA-F]{64})$') {
         throw "Public tools release must contain exactly one SHA-256-backed archive."
     }
     $LegacySha256 = $Matches[1].ToLowerInvariant()
     $source = [ordered]@{
-        repository = 'Skooma-Breath/Fetcher-Updater'
+        repository = 'Fetcher-Simulator/Fetcher-Launcher'
         tag = 'fetcher-tester-tools'
         targetCommitish = $release.target_commitish
         url = $assets[0].browser_download_url

@@ -2,13 +2,13 @@
 param(
     [string] $InstallRoot = "",
     [Alias("Repository")]
-    [string] $TesterToolsRepository = "Skooma-Breath/Fetcher-Updater",
+    [string] $TesterToolsRepository = "Fetcher-Simulator/Fetcher-Launcher",
     [string] $ReleaseTag = "fetcher-tester-tools",
     [string] $AssetName = "fetcher-tester-tools.zip",
     [string] $GitHubApiBaseUrl = "https://api.github.com",
     [string] $GitHubDownloadBaseUrl = "https://github.com",
     [string] $ToolsArchivePath = "",
-    [string] $ClientModBundleRepository = "Skooma-Breath/Fetcher-Updater",
+    [string] $ClientModBundleRepository = "Fetcher-Simulator/Fetcher-Launcher",
     [string] $ClientModBundleReleaseTag = "openmw-client-mods-mp-clients",
     [string] $ClientModBundleAssetName = "openmw-client-mods.zip",
     [string] $ClientModBundleArchivePath = "",

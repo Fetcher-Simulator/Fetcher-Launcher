@@ -118,7 +118,7 @@ cutover and the existing VPS build/deployment path; no ARM server GitHub asset i
 ## Published direct-download candidate
 
 The first public server-owned manifest is available at:
-https://github.com/Skooma-Breath/Fetcher-Updater/releases/download/openmw-client-mods-mp-clients/fetcher-vanilla-studio.json
+https://github.com/Fetcher-Simulator/Fetcher-Launcher/releases/download/openmw-client-mods-mp-clients/fetcher-vanilla-studio.json
 
 The distinct openmw-client-mods-studio-candidate.zip asset is pinned by that manifest. Both were
 added with explicit operator approval; openmw-client-mods.zip was not replaced. A fresh native
@@ -130,5 +130,5 @@ An opt-in repeatable test is available; choose a new test directory for each run
 ```powershell
 python tests/test_server_manifest_live.py --exe <candidate-Launcher.exe> `
   --root <new-test-directory> --game-data <owned-Data-Files-directory> `
-  --url https://github.com/Skooma-Breath/Fetcher-Updater/releases/download/openmw-client-mods-mp-clients/fetcher-vanilla-studio.json
+  --url https://github.com/Fetcher-Simulator/Fetcher-Launcher/releases/download/openmw-client-mods-mp-clients/fetcher-vanilla-studio.json
 ```

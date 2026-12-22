@@ -45,7 +45,7 @@ A testing build, logo, source snapshot and instructions are attached. It current
 personal API keys for testing, respects download eligibility, and stores keys locally using
 Windows protection. We would like a dedicated application slug for browser SSO.
 
-Source: https://github.com/Skooma-Breath/Fetcher-Updater
+Source: https://github.com/Fetcher-Simulator/Fetcher-Launcher
 
 Please let me know what else you need for review.
 

@@ -1,19 +1,23 @@
-name: Fetcher updater stable prerelease
+name: Fetcher Launcher release
 
 on:
   workflow_dispatch:
     inputs:
       validate_only:
-        description: Build and test without replacing the published release
+        description: Build and test without publishing any release
         type: boolean
         default: false
+      publish_legacy_bridge:
+        description: Also refresh the legacy fetcher-tester-tools migration bridge
+        type: boolean
+        default: true
   workflow_call:
 
 permissions:
   contents: write
 
 concurrency:
-  group: fetcher-tester-tools-release
+  group: fetcher-launcher-release
   cancel-in-progress: false
 
 jobs:
@@ -30,7 +34,7 @@ jobs:
       - name: Configure persistent compiler cache
         uses: mozilla-actions/sccache-action@v0.0.9
 
-      - name: Build Windows Fetcher Launcher
+      - name: Build and test standalone Fetcher Launcher
         shell: pwsh
         env:
           SCCACHE_GHA_ENABLED: "true"
@@ -42,7 +46,7 @@ jobs:
         shell: pwsh
         run: sccache --show-stats
 
-      - name: Build digest-backed tester tools package
+      - name: Build legacy migration bridge package
         shell: pwsh
         run: |
           .\scripts\Build-FetcherTesterTools.ps1 `
@@ -50,7 +54,7 @@ jobs:
             -LauncherDir "${{ github.workspace }}\release-assets\fetcher-launcher" `
             -SourceCommit "${{ github.sha }}" -LegacyRestartBridge
 
-      - name: Validate tester tools package and installer
+      - name: Validate bridge package and installer
         shell: pwsh
         run: |
           .\tests\Test-Package.ps1 `
@@ -61,8 +65,24 @@ jobs:
           .\tests\Test-Integration.ps1 `
             -ArchivePath "${{ github.workspace }}\release-assets\fetcher-tester-tools.zip"
 
-      - name: Replace stable tester tools prerelease
+      # The direct-update channel goes live first so bridged launchers never see a missing release.
+      - name: Publish standalone Fetcher Launcher release
         if: ${{ inputs.validate_only != true }}
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          .\scripts\Publish-StableGitHubRelease.ps1 `
+            -Repository "${{ github.repository }}" `
+            -Tag "fetcher-launcher" `
+            -TargetCommit "${{ github.sha }}" `
+            -Title "Fetcher Launcher" `
+            -Notes "Download FetcherLauncher.exe and run it. It installs the verified Fetcher Simulator client and updates itself from this release." `
+            -Stable `
+            -Assets @("${{ github.workspace }}\release-assets\fetcher-launcher\FetcherLauncher.exe")
+
+      - name: Refresh legacy migration bridge prerelease
+        if: ${{ inputs.validate_only != true && inputs.publish_legacy_bridge != false }}
         shell: pwsh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -72,7 +92,7 @@ jobs:
             -Tag "fetcher-tester-tools" `
             -TargetCommit "${{ github.sha }}" `
             -Title "Fetcher Simulator Updater and Tester Tools" `
-            -Notes "Extract the complete Fetcher-Simulator-Experimental client ZIP or run FetcherLauncher.exe. Choose View Mods on a compatible server, then Download and Set Up. Join and Direct Connect check for client updates. Older launchers can upgrade through Updates > Install updates." `
+            -Notes "Legacy migration bridge for older launchers. New installs should use the Fetcher Launcher release." `
             -Assets @(
               "${{ github.workspace }}\release-assets\fetcher-tester-tools.zip"
               "${{ github.workspace }}\release-assets\FetcherLauncher.exe"

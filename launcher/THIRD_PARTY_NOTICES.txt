@@ -12,7 +12,7 @@ The complete upstream distribution is downloaded only when requested. Its files 
 notices are preserved. The installed helper includes the full AGPL license, complete adapter
 source, and the exact corresponding UMO source ZIP for commit
 2805e59ca4b627768fdd8e409a3d70a920225afc. See its SOURCE.txt and launcher/UMO-HELPER.md.
-Adapter source/license: https://github.com/Skooma-Breath/Fetcher-Updater/tree/main/launcher/umo
+Adapter source/license: https://github.com/Fetcher-Simulator/Fetcher-Launcher/tree/main/launcher/umo
 
 
 webview/webview

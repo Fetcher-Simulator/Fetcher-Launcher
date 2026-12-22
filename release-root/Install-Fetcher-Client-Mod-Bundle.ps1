@@ -2,7 +2,7 @@
 param(
     [Parameter(Mandatory = $true)]
     [string] $InstallRoot,
-    [string] $Repository = "Skooma-Breath/Fetcher-Updater",
+    [string] $Repository = "Fetcher-Simulator/Fetcher-Launcher",
     [string] $ReleaseTag = "openmw-client-mods-mp-clients",
     [string] $AssetName = "openmw-client-mods.zip",
     [string] $GitHubApiBaseUrl = "https://api.github.com",

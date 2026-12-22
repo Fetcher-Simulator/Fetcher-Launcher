@@ -23,6 +23,7 @@
     "fetcher-mod-compatibility-patches.json",
     "fetcher-update-channel.json",
     "fetcher-tester-tools.json",
+    "fetcher-launcher-files.json",
     "fetcherlauncher.exe",
     "fetcherlauncher-third-party-notices.txt",
     "fetcher_simulator_readme.txt",
