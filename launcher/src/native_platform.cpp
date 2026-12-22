@@ -494,7 +494,7 @@ void download(const std::string &url, const fs::path &p, const std::string &hash
             "Missing or invalid SHA-256 digest.");
     noLinks(p);
     fs::create_directories(p.parent_path());
-    if (fs::exists(p) && sha256(p) == hash) {
+    if (fs::exists(p) && (!expectedBytes || fs::file_size(p) == expectedBytes) && sha256(p) == hash) {
         if (log)
             log("Using verified download cache.\n");
         return;
@@ -502,24 +502,43 @@ void download(const std::string &url, const fs::path &p, const std::string &hash
     auto temp = p;
     temp += L".partial";
     noLinks(temp);
-    if (log)
-        log("Downloading " + displayUrl(url) + "\n");
-    {
-        std::ofstream out(temp, std::ios::binary | std::ios::trunc);
-        require(bool(out), "Cannot create download.");
-        std::uint64_t untilCheck = 0;
-        const auto limit = p.filename() == L"FetcherLauncher.exe" && expectedBytes
-            ? expectedBytes : 4ull * 1024 * 1024 * 1024;
-        request(url, limit, [&](const char *b, DWORD n) {
-            if (untilCheck < n) { requireFreeSpace(temp.parent_path(), n); untilCheck = 16 * 1024 * 1024; }
-            untilCheck = untilCheck > n ? untilCheck - n : 0;
-            out.write(b, n);
-            require(bool(out), "Download write failed.");
-        }, L"Accept: application/json\r\n", true, nullptr, progress, expectedBytes);
-    }
-    if (sha256(temp) != hash) {
-        fs::remove(temp);
-        throw std::runtime_error("Downloaded archive SHA-256 mismatch.");
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        if (log)
+            log("Downloading " + displayUrl(url) + "\n");
+        try {
+            {
+                std::ofstream out(temp, std::ios::binary | std::ios::trunc);
+                require(bool(out), "Cannot create download.");
+                std::uint64_t untilCheck = 0;
+                const auto limit = p.filename() == L"FetcherLauncher.exe" && expectedBytes
+                    ? expectedBytes : 4ull * 1024 * 1024 * 1024;
+                request(url, limit, [&](const char *b, DWORD n) {
+                    if (untilCheck < n) { requireFreeSpace(temp.parent_path(), n); untilCheck = 16 * 1024 * 1024; }
+                    untilCheck = untilCheck > n ? untilCheck - n : 0;
+                    out.write(b, n);
+                    require(bool(out), "Download write failed.");
+                }, attempt ? L"Accept: application/json\r\nCache-Control: no-cache\r\nPragma: no-cache\r\n"
+                           : L"Accept: application/json\r\n", true, nullptr, progress, expectedBytes);
+                out.close();
+                require(bool(out), "Download write failed.");
+            }
+            const auto actualBytes = fs::file_size(temp);
+            const auto actualHash = sha256(temp);
+            if (actualHash == hash && (!expectedBytes || actualBytes == expectedBytes))
+                break;
+            const auto detail = "Download verification failed: expected SHA-256=" + hash +
+                ", actual SHA-256=" + actualHash + ", expected bytes=" +
+                (expectedBytes ? std::to_string(expectedBytes) : std::string("unspecified")) +
+                ", actual bytes=" + std::to_string(actualBytes) + ".";
+            fs::remove(temp);
+            if (log) log(detail + "\n");
+            if (attempt) throw std::runtime_error(detail);
+            if (log) log("Retrying download once with cache revalidation.\n");
+        } catch (...) {
+            std::error_code ec;
+            fs::remove(temp, ec);
+            throw;
+        }
     }
     require(MoveFileExW(temp.c_str(), p.c_str(),
                         MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0,

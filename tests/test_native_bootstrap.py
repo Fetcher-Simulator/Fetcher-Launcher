@@ -88,6 +88,8 @@ def main():
         served_bytes = archive_bytes.copy()
         metadata_modes = {}
         requested = []
+        client_responses = []
+        client_cache_headers = []
         mod = zipped({'Data Files/Bootstrap.esp': plugin(), 'Data Files/meshes/fixture.nif': b'fixture'})
 
         class Handler(BaseHTTPRequestHandler):
@@ -109,6 +111,10 @@ def main():
                     data = json.dumps({'assets': assets}).encode()
                 elif self.path.startswith('/archive/'):
                     data = served_bytes[self.path.rsplit('/', 1)[1]]
+                    if self.path == '/archive/client':
+                        client_cache_headers.append(self.headers.get('Cache-Control'))
+                        if client_responses:
+                            data = client_responses.pop(0)
                 elif self.path == '/mod.zip':
                     data = mod
                 else:
@@ -178,6 +184,34 @@ def main():
                                            'sha256': digest(tools_bytes)}]
             assert not list((root / '_fetcher_launcher/staging').iterdir())
             assert not any(path == '/mod.zip' for path in requested)
+            prior_requests = requested.copy()
+            # A stale CDN response must be discarded and retried exactly once.
+            corrupt = bytes([client_bytes[0] ^ 1]) + client_bytes[1:]
+            client_responses[:] = [corrupt, client_bytes]
+            client_cache_headers.clear()
+            retry_root = base / 'retry-success'
+            assert install(retry_root)['installed']
+            assert client_cache_headers == [None, 'no-cache']
+            assert not list((retry_root / '_fetcher_launcher/staging').iterdir())
+            client_responses[:] = [corrupt, corrupt]
+            client_cache_headers.clear()
+            failed_root = base / 'retry-failure'
+            failure = install(failed_root, success=False)
+            assert digest(corrupt) in failure['error'] and digest(client_bytes) in failure['error']
+            assert client_cache_headers == [None, 'no-cache']
+            assert not (failed_root / 'openmw.exe').exists()
+            assert not list(failed_root.rglob('*.partial'))
+            metadata_modes['client'] = 'wrong-size'
+            client_cache_headers.clear()
+            size_root = base / 'wrong-client-size'
+            failure = install(size_root, success=False)
+            assert 'expected bytes=' in failure['error']
+            assert client_cache_headers == [None, 'no-cache']
+            assert not (size_root / 'openmw.exe').exists()
+            assert not list(size_root.rglob('*.partial'))
+            metadata_modes.pop('client')
+            requested[:] = prior_requests
+
             state = command({'op': 'init'})
             assert state['setup'] == {'clientInstalled': True, 'gameDataReady': False, 'profilePrepared': False}
             capture = root / 'launch-capture.json'

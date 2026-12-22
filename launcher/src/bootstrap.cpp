@@ -131,7 +131,7 @@ Json bootstrapInstall(const fs::path &directory, const Log &log, const std::stri
     auto hash = client.at("sha256").get<std::string>();
     auto staging = managed / "staging";
     auto archive = staging / ("bootstrap-" + hash + ".zip");
-    download(client.at("url"), archive, hash, log);
+    download(client.at("url"), archive, hash, log, {}, client.value("downloadBytes", std::uint64_t{0}));
     auto stamp = std::to_string(std::chrono::system_clock::now().time_since_epoch().count());
     auto stage = staging / ("bootstrap-" + stamp);
     try {
